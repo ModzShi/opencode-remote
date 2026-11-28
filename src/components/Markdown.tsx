@@ -9,13 +9,39 @@ type Block =
   | { kind: 'h'; level: number; text: string }
   | { kind: 'li'; marker: string; text: string }
   | { kind: 'quote'; text: string }
+  | { kind: 'table'; header: string[]; rows: string[][] }
   | { kind: 'hr' };
 
 const INLINE = /(\*\*[^*]+\*\*|__[^_]+__|`[^`]+`|\*[^*\n]+\*|_[^_\n]+_|~~[^~]+~~|\[[^\]]+\]\([^)]+\))/g;
 
+function splitCells(line: string): string[] {
+  return line
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .split('|')
+    .map((cell) => cell.trim());
+}
+
+function cleanLine(line: string): string {
+  return line
+    .replace(/\u001B\[[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/<((?:https?|mailto):[^>]+)>/gi, '$1')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/[\u200B-\u200D\uFEFF]/g, '');
+}
+
 function parseBlocks(source: string): Block[] {
   const blocks: Block[] = [];
   const paragraph: string[] = [];
+  const lines = source.split('\n');
   let inCode = false;
   let lang = '';
   let code: string[] = [];
@@ -27,12 +53,13 @@ function parseBlocks(source: string): Block[] {
     }
   };
 
-  for (const line of source.split('\n')) {
-    if (line.trimStart().startsWith('```')) {
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
+    const rawLine = lines[lineIndex];
+    if (rawLine.trimStart().startsWith('```')) {
       if (!inCode) {
         flush();
         inCode = true;
-        lang = line.trim().slice(3).trim();
+        lang = rawLine.trim().slice(3).trim();
         code = [];
       } else {
         inCode = false;
@@ -42,13 +69,37 @@ function parseBlocks(source: string): Block[] {
     }
 
     if (inCode) {
-      code.push(line);
+      code.push(rawLine);
       continue;
     }
 
-    if (!line.trim()) {
+    if (!rawLine.trim()) {
       flush();
       continue;
+    }
+
+    const line = cleanLine(rawLine);
+
+    // Tabela markdown: cabeçalho | separador | linhas.
+    if (line.includes('|') && lineIndex + 1 < lines.length) {
+      const header = splitCells(line);
+      const separator = splitCells(cleanLine(lines[lineIndex + 1]));
+      if (
+        header.length > 1 &&
+        separator.length === header.length &&
+        separator.every((cell) => /^:?-{3,}:?$/.test(cell))
+      ) {
+        flush();
+        const rows: string[][] = [];
+        let cursor = lineIndex + 2;
+        while (cursor < lines.length && lines[cursor].trim() && lines[cursor].includes('|')) {
+          rows.push(splitCells(cleanLine(lines[cursor])));
+          cursor += 1;
+        }
+        blocks.push({ kind: 'table', header, rows });
+        lineIndex = cursor - 1;
+        continue;
+      }
     }
 
     const heading = /^(#{1,6})\s+(.*)$/.exec(line);
@@ -74,7 +125,16 @@ function parseBlocks(source: string): Block[] {
     const item = /^\s*([-*+]|\d+[.)])\s+(.*)$/.exec(line);
     if (item) {
       flush();
-      blocks.push({ kind: 'li', marker: /\d/.test(item[1]) ? item[1].replace(/[.)]$/, '') : '•', text: item[2] });
+      const task = /^\[([ xX])\]\s*(.*)$/.exec(item[2]);
+      if (task) {
+        blocks.push({ kind: 'li', marker: task[1].toLowerCase() === 'x' ? '✓' : '☐', text: task[2] });
+      } else {
+        blocks.push({
+          kind: 'li',
+          marker: /\d/.test(item[1]) ? item[1].replace(/[.)]$/, '') : '•',
+          text: item[2],
+        });
+      }
       continue;
     }
 
@@ -200,6 +260,35 @@ export const Markdown = React.memo(function Markdown({ text, fontSize = 15.5, co
           );
         }
 
+        if (block.kind === 'table') {
+          return (
+            <ScrollView key={key} horizontal showsHorizontalScrollIndicator={false}>
+              <View style={[styles.table, { borderColor: colors.border }]}>
+                <View style={[styles.tr, { backgroundColor: colors.muted }]}>
+                  {block.header.map((cell, cellIndex) => (
+                    <View key={`h${cellIndex}`} style={[styles.td, { borderColor: colors.border }]}>
+                      <Text style={{ color: baseColor, fontSize: fontSize - 1, fontWeight: '700' }}>
+                        {renderInline(cell, `${key}-h${cellIndex}`)}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+                {block.rows.map((row, rowIndex) => (
+                  <View key={`r${rowIndex}`} style={styles.tr}>
+                    {block.header.map((_, cellIndex) => (
+                      <View key={`c${cellIndex}`} style={[styles.td, { borderColor: colors.border }]}>
+                        <Text style={{ color: baseColor, fontSize: fontSize - 1, lineHeight }}>
+                          {renderInline(row[cellIndex] ?? '', `${key}-r${rowIndex}-c${cellIndex}`)}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                ))}
+              </View>
+            </ScrollView>
+          );
+        }
+
         if (block.kind === 'li') {
           return (
             <View key={key} style={styles.liRow}>
@@ -257,6 +346,16 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
   },
   hr: { height: StyleSheet.hairlineWidth },
+  table: { borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, overflow: 'hidden' },
+  tr: { flexDirection: 'row' },
+  td: {
+    minWidth: 108,
+    maxWidth: 220,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRightWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
   quote: { borderLeftWidth: 2, paddingLeft: space.md },
   liRow: { flexDirection: 'row', gap: 8 },
   liMarker: { minWidth: 14, fontWeight: '600' },

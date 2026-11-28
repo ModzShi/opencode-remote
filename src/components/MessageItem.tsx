@@ -8,6 +8,8 @@ import { fonts, radius, space } from '@/theme';
 import { MessagePart, OpenCodeMessage, ToolPart } from '@/types';
 import { formatCount, truncate } from '@/utils/format';
 import { Markdown } from './Markdown';
+import { stripPersona } from '@/rafael/persona';
+import { cleanText } from '@/utils/text';
 
 function FadeIn({ children, delay = 0 }: { children: React.ReactNode; delay?: number }) {
   const progress = useMemo(() => new Animated.Value(0), []);
@@ -151,10 +153,14 @@ export const MessageItem = React.memo(function MessageItem({
   const parts: MessagePart[] = message.parts ?? (message.content ? [{ type: 'text', text: message.content }] : []);
   const reasoning = parts.find((part) => part.type === 'reasoning');
   const tools = parts.filter((part): part is ToolPart => part.type === 'tool');
-  const text = parts
-    .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
-    .map((part) => part.text)
-    .join('\n');
+  const text = cleanText(
+    stripPersona(
+      parts
+        .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
+        .map((part) => part.text)
+        .join('\n')
+    )
+  );
 
   if (message.role === 'user') {
     return (
@@ -167,7 +173,7 @@ export const MessageItem = React.memo(function MessageItem({
             ]}
           >
             <Text selectable style={{ color: colors.foreground, fontSize, lineHeight: Math.round(fontSize * 1.45) }}>
-              {message.content}
+              {cleanText(stripPersona(message.content))}
             </Text>
           </View>
         </View>

@@ -2,15 +2,15 @@
   "expo": {
     "name": "OpenCode Remote",
     "slug": "opencode-remote",
-    "version": "1.3.0",
+    "version": "1.4.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
-    "backgroundColor": "#000000",
+    "backgroundColor": "#08090C",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.opencode.remote",
-      "buildNumber": "13",
+      "buildNumber": "14",
       "infoPlist": {
         "NSLocalNetworkUsageDescription": "OpenCode Remote precisa acessar a rede local para conectar ao seu PC",
         "NSBonjourServices": [
@@ -35,6 +35,7 @@
     },
     "plugins": [
       "expo-router",
+      "expo-updates",
       [
         "expo-camera",
         {
@@ -46,7 +47,7 @@
         {
           "image": "./assets/splash.png",
           "resizeMode": "contain",
-          "backgroundColor": "#000000"
+          "backgroundColor": "#08090C"
         }
       ],
       "expo-audio",
@@ -64,10 +65,17 @@
           "microphonePermission": "O Rafael usa o microfone para ouvir você.",
           "speechRecognitionPermission": "O Rafael transcreve sua fala para responder."
         }
-      ]
+      ],
+      "expo-asset"
     ],
-    "cli": {
-      "appVersionSource": "local"
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://modzshi.github.io/opencode-remote/updates/manifest.json",
+      "enabled": true,
+      "checkAutomatically": "NEVER",
+      "fallbackToCacheTimeout": 0
     },
     "scheme": "opencode-remote",
     "extra": {

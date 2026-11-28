@@ -2,6 +2,8 @@ import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-aud
 import { File, Paths } from 'expo-file-system';
 import { useAppStore } from '@/store';
 import { DEFAULT_VOICE_ID } from './voices';
+import { isSiel } from './persona';
+import { plainText } from '@/utils/text';
 
 /*
  * Voz do Fish Audio (TTS na nuvem). A chave vem do ambiente do build
@@ -44,12 +46,7 @@ function config(): FishConfig {
 
 /** Limpa marcação e corta o texto que não faz sentido ouvir. */
 export function spokenText(input: string, summary: FishConfig['summary']): string {
-  let text = input
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/\|[^\n]*\|/g, ' ')
-    .replace(/[`*_#>]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+  const text = plainText(input);
 
   if (!text) return '';
   if (summary === 'off') return '';
@@ -64,6 +61,22 @@ export function spokenText(input: string, summary: FishConfig['summary']): strin
   }
   if (!out) out = text.slice(0, 200);
   return `${out} Os detalhes estão na tela.`;
+}
+
+/**
+ * A Siel fala com pausa e convicção; as tags entre colchetes são a sintaxe de
+ * expressão do Fish S2. Elas nunca chegam à tela nem ao texto puro.
+ */
+function withExpression(piece: string, index: number, total: number, cfg: FishConfig): string {
+  // As tags de expressão são específicas da Siel; as outras vozes seguem
+  // com o texto limpo para não mudarem de timbre.
+  if (!isSiel(cfg.voice)) return piece.trim();
+  const text = piece.replace(/\n+/g, ' [break] ').trim();
+  if (!text) return '';
+  const first = index === 0;
+  const cue = first ? '[calm][confident]' : '[calm]';
+  const breath = total > 1 && index === total - 1 && text.length > 90 ? '[breath] ' : '';
+  return `${cue} ${breath}${text}`.trim();
 }
 
 function chunk(text: string): string[] {
@@ -136,11 +149,19 @@ function play(uri: string, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     let done = false;
     let guard: ReturnType<typeof setTimeout> | null = null;
+    let subscription: { remove: () => void } | null = null;
+    let onAbort: () => void = () => undefined;
+
     const finish = () => {
       if (done) return;
       done = true;
       if (guard) clearTimeout(guard);
-      subscription.remove();
+      try {
+        subscription?.remove();
+      } catch {
+        // já removido
+      }
+      signal.removeEventListener('abort', onAbort);
       resolve();
     };
 
@@ -151,24 +172,33 @@ function play(uri: string, signal: AbortSignal): Promise<void> {
       // player antigo sem volume
     }
     player = next;
-    const subscription = next.addListener('playbackStatusUpdate', (status) => {
-      if (status.didJustFinish) finish();
+    subscription = next.addListener('playbackStatusUpdate', (status) => {
+      if (status.didJustFinish || status.error) finish();
     });
 
     // Se o player travar (arquivo corrompido, interrupção do sistema), não
     // deixa a fila de frases parada para sempre.
-    guard = setTimeout(finish, 45000);
+    guard = setTimeout(finish, 30000);
 
-    signal.addEventListener('abort', () => {
+    onAbort = () => {
       try {
         next.pause();
       } catch {
         // já parou
       }
       finish();
-    });
+    };
+    signal.addEventListener('abort', onAbort);
+    if (signal.aborted) {
+      onAbort();
+      return;
+    }
 
-    next.play();
+    try {
+      next.play();
+    } catch {
+      finish();
+    }
   });
 }
 
@@ -214,7 +244,10 @@ export function speakFish(text: string, onFail?: (speech: string) => void): bool
   const speech = spokenText(text, cfg.summary);
   if (!speech) return false;
 
-  const parts = chunk(speech);
+  const rawParts = chunk(speech);
+  const parts = rawParts
+    .map((part, index) => withExpression(part, index, rawParts.length, cfg))
+    .filter((part) => part.length > 0);
   if (parts.length === 0) return false;
 
   stopFish();
@@ -250,6 +283,7 @@ export function speakFish(text: string, onFail?: (speech: string) => void): bool
       } catch {
         if (ac.signal.aborted || generation !== mine) return;
         if (index === 0) {
+          stopFish();
           onFail?.(speech);
           return;
         }

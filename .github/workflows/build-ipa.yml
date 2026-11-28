@@ -130,3 +130,26 @@ jobs:
           generate_release_notes: true
           draft: false
           prerelease: false
+
+      # OTA: exporta o bundle JS e publica no GitHub Pages. O app instalado
+      # baixa esse pacote sozinho, sem novo IPA.
+      - name: Export OTA bundle
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+        run: |
+          npx expo export --platform ios --output-dir dist --clear
+          node scripts/create-update-manifest.mjs \
+            --dir dist \
+            --url https://modzshi.github.io/opencode-remote/updates
+          mkdir -p pages/updates
+          cp -R dist/. pages/updates/
+          touch pages/.nojekyll
+
+      - name: Publish OTA to GitHub Pages
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./pages
+          user_name: 'github-actions[bot]'
+          user_email: 'github-actions[bot]@users.noreply.github.com'
+          commit_message: 'chore(ota): publica bundle ${{ github.sha }}'

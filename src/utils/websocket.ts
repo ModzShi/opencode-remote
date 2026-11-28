@@ -682,13 +682,14 @@ class OpenCodeSSE {
     }
 
     const defaultInfo = defaultPayload?.data;
-    if (defaultInfo?.providerID && defaultInfo?.id) {
+    const defaultId = defaultInfo?.modelID ?? defaultInfo?.id;
+    if (defaultInfo?.providerID && defaultId) {
       defaultModel = {
-        value: `${defaultInfo.providerID}/${defaultInfo.id}`,
-        label: String(defaultInfo.name ?? defaultInfo.id),
+        value: `${defaultInfo.providerID}/${defaultId}`,
+        label: String(defaultInfo.name ?? defaultId),
         provider: providerNames.get(String(defaultInfo.providerID)) ?? String(defaultInfo.providerID),
         providerID: String(defaultInfo.providerID),
-        modelID: String(defaultInfo.id),
+        modelID: String(defaultId),
         isDefault: true,
       };
     }
@@ -1135,8 +1136,10 @@ function normalizeModels(payload: any, providerNames?: Map<string, string>): Mod
   for (const model of modelInfos) {
     if (!model || typeof model !== 'object') continue;
     const providerID = String(model.providerID ?? model.canonical ?? '');
-    const id = String(model.id ?? model.modelID ?? '');
-    if (!id || !providerID || model.enabled === false) continue;
+    // Model.Info tem `id` (identificador do catálogo) e `modelID` (id real do
+    // modelo). O segundo é o que o PC espera em providerID/modelID.
+    const id = String(model.modelID ?? model.id ?? '');
+    if (!id || !providerID) continue;
     const value = `${providerID}/${id}`;
     if (seen.has(value)) continue;
     seen.add(value);

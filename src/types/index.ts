@@ -148,6 +148,8 @@ export interface AppSettings {
   /** Sub-cor pronta do app (id de ACCENT_PRESETS). */
   accentPreset?: string;
   autoConnect: boolean;
+  /** Busca e aplica atualizações OTA ao abrir o app. */
+  autoUpdates?: boolean;
   hapticsEnabled: boolean;
   /** Notificação local quando a tarefa termina ou pede permissão. */
   backgroundNotifications?: boolean;

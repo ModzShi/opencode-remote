@@ -7,6 +7,7 @@
  */
 
 import { useAppStore } from '@/store';
+import { plainText } from '@/utils/text';
 
 type SpeechModule = {
   speak: (text: string, options?: Record<string, unknown>) => void;
@@ -90,7 +91,7 @@ function speakNative(clean: string) {
 }
 
 export function speak(text: string) {
-  const clean = text.replace(/[`*_#>]/g, '').trim();
+  const clean = plainText(text, 6000);
   if (!clean) return;
 
   // Ajuste "sem voz": não fala nada.

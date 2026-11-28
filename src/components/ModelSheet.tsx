@@ -65,7 +65,7 @@ export function ModelSheet({
     <Modal visible={visible} animationType="fade" transparent onRequestClose={onClose} statusBarTranslucent>
       <Pressable style={styles.backdrop} onPress={onClose}>
         <Pressable
-          style={[styles.sheet, { backgroundColor: '#0b0b0d', borderColor: colors.border }]}
+          style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.border }]}
           onPress={() => undefined}
         >
           <View style={[styles.grabber, { backgroundColor: colors.border }]} />
@@ -104,7 +104,10 @@ export function ModelSheet({
                   onPress={() => pickVariant(undefined)}
                   style={[
                     styles.option,
-                    { borderColor: !selectedVariant && selectedBase === variantFor.value ? colors.primary : 'transparent' },
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor: !selectedVariant && selectedBase === variantFor.value ? colors.primary : 'transparent',
+                    },
                   ]}
                 >
                   <View style={styles.optionText}>
@@ -124,7 +127,7 @@ export function ModelSheet({
                     <Pressable
                       key={variant}
                       onPress={() => pickVariant(variant)}
-                      style={[styles.option, { borderColor: active ? colors.primary : 'transparent' }]}
+                      style={[styles.option, { backgroundColor: colors.surface, borderColor: active ? colors.primary : 'transparent' }]}
                     >
                       <View style={styles.optionText}>
                         <Text style={[styles.optionName, { color: colors.foreground }]}>{variant}</Text>
@@ -141,7 +144,7 @@ export function ModelSheet({
               <>
                 <Pressable
                   onPress={() => onSelect(null)}
-                  style={[styles.option, { borderColor: selected ? colors.primary : 'transparent' }]}
+                  style={[styles.option, { backgroundColor: colors.surface, borderColor: selected ? colors.primary : 'transparent' }]}
                 >
                   <View style={styles.optionText}>
                     <Text style={[styles.optionName, { color: colors.foreground }]}>Padrão do agente</Text>
@@ -179,7 +182,7 @@ export function ModelSheet({
                           <Pressable
                             key={model.value}
                             onPress={() => pick(model)}
-                            style={[styles.option, { borderColor: active ? colors.primary : 'transparent' }]}
+                            style={[styles.option, { backgroundColor: colors.surface, borderColor: active ? colors.primary : 'transparent' }]}
                           >
                             <View style={styles.optionText}>
                               <View style={styles.optionTitleRow}>
@@ -219,7 +222,7 @@ export function ModelSheet({
                         <Pressable
                           key={agent.id}
                           onPress={() => onSelectAgent(agent.id)}
-                          style={[styles.option, { borderColor: active ? colors.primary : 'transparent' }]}
+                          style={[styles.option, { backgroundColor: colors.surface, borderColor: active ? colors.primary : 'transparent' }]}
                         >
                           <View style={styles.optionText}>
                             <Text style={[styles.optionName, { color: colors.foreground }]}>{agent.label}</Text>
@@ -290,8 +293,7 @@ const styles = StyleSheet.create({
     paddingVertical: 11,
     paddingHorizontal: 12,
     borderRadius: 14,
-    borderWidth: 1,
-    backgroundColor: 'rgba(255,255,255,0.03)',
+    borderWidth: StyleSheet.hairlineWidth,
   },
   optionText: { flex: 1, gap: 2 },
   optionTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },

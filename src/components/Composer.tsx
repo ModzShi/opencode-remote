@@ -68,9 +68,11 @@ export function Composer({
         style={[
           styles.box,
           {
-            backgroundColor: colors.surfaceElevated,
-            borderColor: focused ? colors.ring : colors.border,
-            shadowColor: colors.shadow,
+            backgroundColor: colors.input,
+            borderColor: focused ? colors.ring : colors.inputBorder,
+            shadowColor: focused ? colors.ring : colors.shadow,
+            shadowOpacity: focused ? 0.22 : 0.12,
+            shadowRadius: focused ? 14 : 8,
           },
         ]}
       >
@@ -118,7 +120,7 @@ export function Composer({
           ]}
         >
           {busy ? (
-            <ActivityIndicator size="small" color={colors.primary} />
+            <ActivityIndicator size="small" color={colors.primaryForeground} />
           ) : (
             <ArrowUp
               size={18}
@@ -133,7 +135,7 @@ export function Composer({
 }
 
 const styles = StyleSheet.create({
-  wrapper: { paddingHorizontal: 12, paddingTop: 8 },
+  wrapper: { paddingHorizontal: 14, paddingTop: 8 },
   attachments: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -159,24 +161,23 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-end',
     gap: 8,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     borderRadius: radius.xl,
-    paddingLeft: 14,
+    paddingLeft: 16,
     paddingRight: 6,
-    paddingVertical: 6,
-    shadowOpacity: 0.18,
-    shadowRadius: 12,
+    paddingVertical: 7,
+    minHeight: 50,
     shadowOffset: { width: 0, height: 4 },
   },
   input: {
     flex: 1,
     fontSize: 15.5,
     lineHeight: 21,
-    fontFamily: fonts.mono,
+    fontFamily: fonts.ui,
     maxHeight: 128,
-    minHeight: 32,
-    paddingTop: 6,
-    paddingBottom: 6,
+    minHeight: 34,
+    paddingTop: 7,
+    paddingBottom: 7,
   },
   send: {
     width: 34,

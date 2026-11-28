@@ -21,7 +21,7 @@ export function OrbPicker({ visible, value, colorFrom, colorTo, cycle, onSelect,
     <Modal visible={visible} animationType="fade" transparent onRequestClose={onClose} statusBarTranslucent>
       <Pressable style={styles.backdrop} onPress={onClose}>
         <Pressable
-          style={[styles.sheet, { backgroundColor: '#0b0b0d', borderColor: colors.border }]}
+          style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.border }]}
           onPress={() => undefined}
         >
           <View style={[styles.grabber, { backgroundColor: colors.border }]} />
@@ -39,7 +39,7 @@ export function OrbPicker({ visible, value, colorFrom, colorTo, cycle, onSelect,
                 style={[
                   styles.option,
                   {
-                    backgroundColor: selected ? 'rgba(255,255,255,0.07)' : 'rgba(255,255,255,0.03)',
+                    backgroundColor: selected ? colors.primaryMuted : colors.surface,
                     borderColor: selected ? colors.primary : colors.border,
                   },
                 ]}
@@ -94,7 +94,7 @@ const styles = StyleSheet.create({
     padding: 10,
     paddingRight: 14,
     borderRadius: 18,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   thumb: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   optionText: { flex: 1, gap: 2 },

@@ -42,13 +42,13 @@ export function ColorSheet({
   onChangeCycle,
   onClose,
 }: ColorSheetProps) {
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
 
   return (
     <Modal visible={visible} animationType="fade" transparent onRequestClose={onClose} statusBarTranslucent>
       <Pressable style={styles.backdrop} onPress={onClose}>
         <Pressable
-          style={[styles.sheet, { backgroundColor: '#0b0b0d', borderColor: colors.border }]}
+          style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.border }]}
           onPress={() => undefined}
         >
           <View style={[styles.grabber, { backgroundColor: colors.border }]} />
@@ -71,7 +71,10 @@ export function ColorSheet({
                       onChangeTo(preset.to);
                       onChangeCycle(false);
                     }}
-                    style={[styles.preset, { borderColor: active ? colors.primary : colors.border }]}
+                    style={[
+                      styles.preset,
+                      { backgroundColor: colors.surface, borderColor: active ? colors.primary : colors.border },
+                    ]}
                   >
                     <View style={styles.presetDots}>
                       <View style={[styles.dot, { backgroundColor: preset.from }]} />
@@ -93,8 +96,8 @@ export function ColorSheet({
               <Switch
                 value={cycle}
                 onValueChange={onChangeCycle}
-                trackColor={{ false: '#2a2a2e', true: colors.primary }}
-                thumbColor="#ffffff"
+                trackColor={{ false: colors.muted, true: colors.primary }}
+                thumbColor={isDark ? '#F4F6FA' : '#FFFFFF'}
               />
             </View>
 
@@ -110,7 +113,7 @@ export function ColorSheet({
                   style={[
                     styles.swatch,
                     { backgroundColor: color, opacity: cycle ? 0.35 : 1 },
-                    colorFrom.toLowerCase() === color.toLowerCase() && styles.swatchActive,
+                    colorFrom.toLowerCase() === color.toLowerCase() && [styles.swatchActive, { borderColor: colors.foreground }],
                   ]}
                 />
               ))}
@@ -128,7 +131,7 @@ export function ColorSheet({
                   style={[
                     styles.swatch,
                     { backgroundColor: color, opacity: cycle ? 0.35 : 1 },
-                    colorTo.toLowerCase() === color.toLowerCase() && styles.swatchActive,
+                    colorTo.toLowerCase() === color.toLowerCase() && [styles.swatchActive, { borderColor: colors.foreground }],
                   ]}
                 />
               ))}
@@ -169,8 +172,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 11,
     paddingVertical: 8,
     borderRadius: 13,
-    borderWidth: 1,
-    backgroundColor: 'rgba(255,255,255,0.03)',
+    borderWidth: StyleSheet.hairlineWidth,
   },
   presetDots: { flexDirection: 'row', alignItems: 'center' },
   dot: { width: 12, height: 12, borderRadius: 6 },
@@ -189,7 +191,7 @@ const styles = StyleSheet.create({
   hint: { fontSize: 11.5, lineHeight: 15 },
   swatches: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   swatch: { width: 34, height: 34, borderRadius: 12 },
-  swatchActive: { borderWidth: 2, borderColor: '#ffffff' },
+  swatchActive: { borderWidth: 2 },
   done: {
     marginTop: 10,
     alignItems: 'center',

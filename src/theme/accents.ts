@@ -15,38 +15,50 @@ export const ACCENT_PRESETS: AccentPreset[] = [
   {
     id: 'neon',
     name: 'Neon',
-    light: { primary: '#0A6CD6', accent: '#0A6CD6' },
-    dark: { primary: '#7EE7FF', accent: '#9D8BFF' },
+    light: { primary: '#0B5FFF', accent: '#6D3BFF' },
+    dark: { primary: '#67E8F9', accent: '#A78BFA' },
   },
   {
     id: 'aurora',
     name: 'Aurora',
-    light: { primary: '#0E9F8A', accent: '#0A6CD6' },
-    dark: { primary: '#5CF2C8', accent: '#7EE7FF' },
+    light: { primary: '#0F9F82', accent: '#0284C7' },
+    dark: { primary: '#4ADE80', accent: '#22D3EE' },
   },
   {
     id: 'violeta',
     name: 'Violeta',
     light: { primary: '#6D28D9', accent: '#DB2777' },
-    dark: { primary: '#B79CFF', accent: '#FF8BD0' },
+    dark: { primary: '#C4B5FD', accent: '#F472B6' },
   },
   {
     id: 'ember',
     name: 'Ember',
     light: { primary: '#C2410C', accent: '#B45309' },
-    dark: { primary: '#FFA26B', accent: '#FFD166' },
+    dark: { primary: '#FDBA74', accent: '#FCD34D' },
   },
   {
     id: 'gelo',
     name: 'Gelo',
     light: { primary: '#0369A1', accent: '#0284C7' },
-    dark: { primary: '#9BE7FF', accent: '#C7D2FE' },
+    dark: { primary: '#7DD3FC', accent: '#C7D2FE' },
   },
   {
     id: 'mono',
     name: 'Mono',
     light: { primary: '#111827', accent: '#4B5563' },
-    dark: { primary: '#F5F5F7', accent: '#B9BDC7' },
+    dark: { primary: '#F8FAFC', accent: '#CBD5E1' },
+  },
+  {
+    id: 'esmeralda',
+    name: 'Esmeralda',
+    light: { primary: '#047857', accent: '#0F766E' },
+    dark: { primary: '#6EE7B7', accent: '#5EEAD4' },
+  },
+  {
+    id: 'grafite',
+    name: 'Grafite',
+    light: { primary: '#334155', accent: '#475569' },
+    dark: { primary: '#CBD5E1', accent: '#94A3B8' },
   },
 ];
 

@@ -3,7 +3,7 @@ import { FlatList, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'r
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Check, Search, X } from 'lucide-react-native';
 import { useTheme } from '@/hooks/useTheme';
-import { radius } from '@/theme';
+import { fonts, radius } from '@/theme';
 import { FISH_VOICES } from '@/rafael/voices';
 
 interface VoicePickerProps {
@@ -35,15 +35,16 @@ export function VoicePicker({ visible, selectedId, onSelect, onClose }: VoicePic
           style={[
             styles.sheet,
             {
-              backgroundColor: colors.surface,
+              backgroundColor: colors.card,
               borderColor: colors.border,
               paddingBottom: Math.max(insets.bottom, 12),
             },
           ]}
         >
+          <View style={[styles.grabber, { backgroundColor: colors.border }]} />
           <View style={styles.header}>
             <View style={styles.headerText}>
-              <Text style={[styles.title, { color: colors.foreground }]}>Voz do Rafael</Text>
+              <Text style={[styles.title, { color: colors.foreground }]}>Voz do assistente</Text>
               <Text style={[styles.hint, { color: colors.mutedForeground }]}>
                 {FISH_VOICES.length} vozes do Fish Audio
               </Text>
@@ -83,8 +84,8 @@ export function VoicePicker({ visible, selectedId, onSelect, onClose }: VoicePic
                   style={({ pressed }) => [
                     styles.voiceRow,
                     {
-                      backgroundColor: active ? colors.primaryMuted : 'transparent',
-                      borderColor: active ? colors.primary : 'transparent',
+                      backgroundColor: active ? colors.primaryMuted : colors.surface,
+                      borderColor: active ? colors.primary : colors.border,
                     },
                     pressed && { opacity: 0.7 },
                   ]}
@@ -116,11 +117,12 @@ const styles = StyleSheet.create({
   },
   sheet: {
     maxHeight: '82%',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+    borderTopLeftRadius: 26,
+    borderTopRightRadius: 26,
     borderWidth: StyleSheet.hairlineWidth,
-    paddingTop: 16,
+    paddingTop: 10,
   },
+  grabber: { width: 38, height: 4, borderRadius: 2, alignSelf: 'center', marginBottom: 14 },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -158,6 +160,7 @@ const styles = StyleSheet.create({
   searchInput: {
     flex: 1,
     fontSize: 14,
+    fontFamily: fonts.ui,
     paddingVertical: 0,
   },
   list: {
@@ -171,7 +174,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
     borderRadius: radius.md,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   voiceText: {
     flex: 1,

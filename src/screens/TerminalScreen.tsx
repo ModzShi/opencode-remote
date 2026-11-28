@@ -30,6 +30,7 @@ import { AgentOption, ChatAttachment, ModelOption, OpenCodeMessage, PromptFile }
 import { modelDisplayLabel, splitModelRef } from '@/utils/models';
 import { MAX_ATTACHMENT_BYTES, formatBytes, guessMimeType, toPromptFile } from '@/utils/attachments';
 import { MessageItem } from '@/components/MessageItem';
+import { Avatar } from '@/components/Avatar';
 import { Composer } from '@/components/Composer';
 import { ModelSheet } from '@/components/ModelSheet';
 import { getDefaultModel, getModelProbe, refreshModels, useModels } from '@/rafael/models';
@@ -461,16 +462,22 @@ export function TerminalScreen() {
       </Svg>
 
       <View style={[styles.header, { borderBottomColor: colors.border }]}>
-        <Animated.View
-          style={[
-            styles.orb,
-            {
-              backgroundColor: colors.primaryMuted,
-              borderColor: connected ? colors.online : colors.border,
-              opacity: orbPulse,
-            },
-          ]}
-        />
+        <View style={styles.avatarWrap}>
+          <Avatar
+            size={38}
+            style={{ borderWidth: StyleSheet.hairlineWidth, borderColor: connected ? colors.online : colors.border }}
+          />
+          <Animated.View
+            style={[
+              styles.avatarDot,
+              {
+                backgroundColor: connected ? colors.online : colors.mutedForeground,
+                borderColor: colors.background,
+                opacity: orbPulse,
+              },
+            ]}
+          />
+        </View>
         <View style={styles.headerText}>
           <Pressable onPress={() => setPickerOpen(true)} style={styles.titleRow} accessibilityRole="button">
             <Text numberOfLines={1} style={[styles.title, { color: colors.foreground }]}>
@@ -717,7 +724,16 @@ const styles = StyleSheet.create({
     paddingBottom: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  orb: { width: 30, height: 30, borderRadius: 15, borderWidth: 1.5 },
+  avatarWrap: { width: 40, height: 40, marginRight: 2 },
+  avatarDot: {
+    position: 'absolute',
+    right: -1,
+    bottom: 0,
+    width: 11,
+    height: 11,
+    borderRadius: 6,
+    borderWidth: 2,
+  },
   headerText: { flex: 1, gap: 2 },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   title: { fontSize: 16, fontWeight: '700', letterSpacing: -0.2, maxWidth: '88%' },

@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Clipboard,
   Linking,
@@ -31,11 +32,19 @@ import {
   Info,
   Monitor,
   Moon,
+  RefreshCw,
   RotateCcw,
   Sun,
   Trash2,
 } from 'lucide-react-native';
 import { radius } from '@/theme';
+import {
+  installedVersion,
+  otaEnabled,
+  otaInfo,
+  reloadForUpdate,
+  syncOtaUpdate,
+} from '@/utils/updates';
 
 type ThemeOption = 'system' | 'light' | 'dark';
 
@@ -90,6 +99,7 @@ export default function SettingsScreen() {
   const outputCount = useAppStore((state) => state.terminalOutput.length);
 
   const [copied, setCopied] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
   const orbStyle = findOrbStyle(settings.rafaelOrb);
   const colorFrom = settings.rafaelColorFrom ?? '#7EE7FF';
   const colorTo = settings.rafaelColorTo ?? '#9D8BFF';
@@ -127,6 +137,33 @@ export default function SettingsScreen() {
     } catch {
       Alert.alert('Não foi possível copiar', JSON.stringify(info, null, 2));
     }
+  };
+
+  const checkUpdates = async () => {
+    if (checkingUpdate) return;
+    setCheckingUpdate(true);
+    const result = await syncOtaUpdate(false);
+    setCheckingUpdate(false);
+
+    if (result === 'ready') {
+      Alert.alert('Atualização pronta', 'O novo código já foi baixado. Reinicie para aplicar.', [
+        { text: 'Depois', style: 'cancel' },
+        { text: 'Reiniciar', onPress: () => void reloadForUpdate() },
+      ]);
+      return;
+    }
+    if (result === 'none') {
+      Alert.alert('Tudo em dia', `Você está na versão ${installedVersion()}.`);
+      return;
+    }
+    if (result === 'unavailable') {
+      Alert.alert(
+        'Atualização automática indisponível',
+        'Este build ainda não inclui o OTA. Instale a versão 1.4.0 uma vez; depois as próximas chegam sozinhas.'
+      );
+      return;
+    }
+    Alert.alert('Não deu para verificar', 'Tente novamente em alguns instantes.');
   };
 
   const confirmResetSettings = () => {
@@ -490,6 +527,43 @@ export default function SettingsScreen() {
             </Text>
           </View>
         )}
+      </Section>
+
+      <Section title="Atualizações">
+        <ToggleRow
+          label="Atualizações automáticas"
+          hint="Baixa e aplica o código novo sem reinstalar o app"
+          value={settings.autoUpdates ?? true}
+          onChange={(value) => setSettings({ autoUpdates: value })}
+        />
+        <Row
+          label="Versão instalada"
+          hint={otaEnabled() ? 'OTA ativo neste build' : 'Somente release nativa'}
+          right={
+            <Text style={[styles.valueText, { color: colors.mutedForeground }]}>
+              v{installedVersion()}
+            </Text>
+          }
+        />
+        <Row
+          label={checkingUpdate ? 'Verificando…' : 'Procurar atualização'}
+          hint={
+            otaEnabled()
+              ? otaInfo().embedded
+                ? 'Este é o pacote embutido no app'
+                : `Pacote OTA ${(otaInfo().updateId ?? '').slice(0, 8)}`
+              : 'Disponível a partir da 1.4.0'
+          }
+          onPress={checkUpdates}
+          right={
+            checkingUpdate ? (
+              <ActivityIndicator size="small" color={colors.primary} />
+            ) : (
+              <RefreshCw size={17} color={colors.mutedForeground} />
+            )
+          }
+          last
+        />
       </Section>
 
       <Section title="Dados e suporte">

@@ -24,6 +24,8 @@ import { ModelSheet } from '@/components/ModelSheet';
 import { speak, stopSpeaking, voiceReady, warmVoice } from '@/rafael/voice';
 import type { AgentOption, ModelOption } from '@/types';
 import { modelDisplayLabel } from '@/utils/models';
+import { withPersona, isSiel } from '@/rafael/persona';
+import { captionText } from '@/utils/text';
 
 // A escuta nativa só existe se o binário tiver o módulo instalado.
 /* eslint-disable @typescript-eslint/no-require-imports */
@@ -126,6 +128,7 @@ export function RafaelScreen() {
   const colorFrom = useAppStore((state) => state.settings.rafaelColorFrom) ?? '#7EE7FF';
   const colorTo = useAppStore((state) => state.settings.rafaelColorTo) ?? '#9D8BFF';
   const cycle = useAppStore((state) => state.settings.rafaelColorCycle) ?? true;
+  const voiceId = useAppStore((state) => state.settings.rafaelVoiceId);
   const agentModel = useAppStore((state) => state.settings.rafaelAgentModel);
   const agentVariant = useAppStore((state) => state.settings.rafaelAgentVariant);
   const setSettings = useAppStore((state) => state.setSettings);
@@ -186,21 +189,22 @@ export function RafaelScreen() {
           : 'idle';
 
   const subtitle = useMemo(() => {
-    if (notice) return notice;
-    if (listening) return heard.trim() || 'Pode falar…';
-    if (writing && draft.trim().length > 0) return draft.trim();
+    if (notice) return captionText(notice, 200);
+    if (listening) return heard.trim() ? captionText(heard, 200) : 'Pode falar…';
+    if (writing && draft.trim().length > 0) return captionText(draft, 220);
     const text = lastAssistant?.content?.trim();
-    if (text) return text;
+    if (text) return captionText(text, 240);
+    if (running || sending) return 'Pensando…';
     const mine = lastUser?.content?.trim();
-    if (mine) return mine;
+    if (mine) return captionText(mine, 180);
     return VoiceListener ? 'Toque no orbe e fale comigo.' : 'Digite: o ditado precisa da versão mais nova.';
-  }, [draft, heard, lastAssistant, lastUser, listening, notice, writing]);
+  }, [draft, heard, lastAssistant, lastUser, listening, notice, running, sending, writing]);
 
   // O texto chega em fluxo: agrupa as atualizações para não custar caro.
   const [shownSubtitle, setShownSubtitle] = useState(subtitle);
   useEffect(() => {
     if (subtitle === shownSubtitle) return;
-    const id = setTimeout(() => setShownSubtitle(subtitle), 90);
+    const id = setTimeout(() => setShownSubtitle(subtitle), 150);
     return () => clearTimeout(id);
   }, [shownSubtitle, subtitle]);
 
@@ -397,7 +401,7 @@ export function RafaelScreen() {
       setHeard('');
       heardRef.current = '';
       stopSpeaking();
-      const ok = await websocket.sendCommand(text, activeSessionId);
+      const ok = await websocket.sendCommand(withPersona(text, voiceId), activeSessionId);
       setSending(false);
       if (!ok) {
         haptic('error');
@@ -409,7 +413,7 @@ export function RafaelScreen() {
         setDraft('');
       }
     },
-    [activeSessionId, answerPermission, close, handleModelIntent]
+    [activeSessionId, answerPermission, close, handleModelIntent, voiceId]
   );
 
   const stopListening = useCallback(() => {
@@ -637,7 +641,7 @@ export function RafaelScreen() {
       <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
         <View style={styles.brandRow}>
           <View style={styles.brandDot} />
-          <Text style={styles.brand}>RAFAEL</Text>
+          <Text style={styles.brand}>{isSiel(voiceId) ? 'SIEL' : 'RAFAEL'}</Text>
           <Text style={styles.status}>{statusLabel}</Text>
         </View>
         <Pressable onPress={close} hitSlop={12} style={styles.close}>
@@ -659,7 +663,7 @@ export function RafaelScreen() {
         </Pressable>
 
         <View style={styles.captionArea}>
-          <Text numberOfLines={5} style={styles.caption}>
+          <Text numberOfLines={4} ellipsizeMode="tail" style={styles.caption}>
             {shownSubtitle}
           </Text>
           {!writing && !listening ? <Text style={styles.hint}>toque para falar</Text> : null}
@@ -785,13 +789,18 @@ const styles = StyleSheet.create({
   close: { padding: 6 },
   body: { flex: 1, justifyContent: 'space-between' },
   orbArea: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  captionArea: { paddingHorizontal: 26, paddingBottom: 10, minHeight: 118, justifyContent: 'flex-end' },
+  captionArea: {
+    paddingHorizontal: 28,
+    paddingBottom: 10,
+    height: 132,
+    justifyContent: 'flex-end',
+  },
   caption: {
-    color: '#ffffff',
-    fontSize: 25,
-    lineHeight: 32,
-    fontWeight: '800',
-    letterSpacing: -0.4,
+    color: '#F4F7FB',
+    fontSize: 19,
+    lineHeight: 27,
+    fontWeight: '600',
+    letterSpacing: -0.2,
     textAlign: 'center',
   },
   hint: {

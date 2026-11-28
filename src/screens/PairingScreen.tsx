@@ -12,12 +12,14 @@ import {
   View,
 } from 'react-native';
 import { useRouter } from 'expo-router';
+import Svg, { Defs, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/hooks/useTheme';
 import { useAppStore } from '@/store';
 import { Button, Card, Input } from '@/components/ui';
 import { QRScanner } from '@/components/QRScanner';
 import { normalizeEndpoint, parsePairingPayload } from '@/utils/pairing';
+import { refreshModels, resetModels } from '@/rafael/models';
 import { websocket } from '@/utils/websocket';
 import { PairingData } from '@/types';
 import {
@@ -30,7 +32,7 @@ import {
   Wifi,
   WifiOff,
 } from 'lucide-react-native';
-import { radius } from '@/theme';
+import { fonts, radius } from '@/theme';
 
 const STATUS_LABEL: Record<string, string> = {
   connected: 'Conectado',
@@ -43,7 +45,7 @@ const STATUS_LABEL: Record<string, string> = {
 export default function PairingScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
 
   const pairedSession = useAppStore((state) => state.pairedSession);
   const connectionStatus = useAppStore((state) => state.connectionStatus);
@@ -62,6 +64,8 @@ export default function PairingScreen() {
 
   const applyPairing = async (data: PairingData) => {
     try {
+      // Catálogo de modelos é por PC: nunca reaproveite o cache de outro pareamento.
+      resetModels();
       // Guarda o pareamento antes de conectar para o ConnectionManager não derrubar a conexão.
       setPairedSession(data);
       const connected = await websocket.connect(data);
@@ -72,6 +76,7 @@ export default function PairingScreen() {
         return;
       }
 
+      void refreshModels(true);
       if (settings.hapticsEnabled) Vibration.vibrate(40);
       router.replace('/(tabs)/terminal');
     } catch (error: any) {
@@ -213,37 +218,56 @@ export default function PairingScreen() {
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
+        <Svg pointerEvents="none" style={styles.glow} width="100%" height={300}>
+          <Defs>
+            <RadialGradient id="pairGlow" cx="50%" cy="0%" rx="75%" ry="90%">
+              <Stop offset="0%" stopColor={colors.primary} stopOpacity={isDark ? 0.20 : 0.12} />
+              <Stop offset="100%" stopColor={colors.primary} stopOpacity={0} />
+            </RadialGradient>
+          </Defs>
+          <Rect x="0" y="0" width="100%" height="300" fill="url(#pairGlow)" />
+        </Svg>
+
         <View style={styles.hero}>
-          <View style={[styles.logo, { backgroundColor: colors.primaryMuted }]}>
-            <Wifi size={22} color={colors.primary} />
+          <View
+            style={[
+              styles.logo,
+              { backgroundColor: colors.primaryMuted, borderColor: colors.primary + '33' },
+            ]}
+          >
+            <Wifi size={24} color={colors.primary} strokeWidth={2.2} />
           </View>
-          <View style={styles.heroText}>
-            <Text style={[styles.title, { color: colors.foreground }]}>OpenCode Remote</Text>
-            <Text style={[styles.subtitle, { color: colors.mutedForeground }]}>
-              Controle o OpenCode do seu PC pelo celular
-            </Text>
-          </View>
+          <Text style={[styles.eyebrow, { color: colors.primary }]}>PAREAMENTO SEGURO</Text>
+          <Text style={[styles.title, { color: colors.foreground }]}>OpenCode Remote</Text>
+          <Text style={[styles.subtitle, { color: colors.mutedForeground }]}>
+            Seu PC no bolso. Sem nuvem, sem intermediários.
+          </Text>
         </View>
 
-        <View style={[styles.segment, { backgroundColor: colors.muted }]}>
+        <View
+          style={[
+            styles.segment,
+            { backgroundColor: colors.card, borderColor: colors.border },
+          ]}
+        >
           <Pressable
             style={[
               styles.segmentItem,
               mode === 'scan' && {
-                backgroundColor: colors.card,
-                borderColor: colors.border,
+                backgroundColor: colors.primaryMuted,
+                borderColor: 'transparent',
               },
             ]}
             onPress={() => setMode('scan')}
           >
             <QrCode
               size={15}
-              color={mode === 'scan' ? colors.foreground : colors.mutedForeground}
+              color={mode === 'scan' ? colors.primary : colors.mutedForeground}
             />
             <Text
               style={[
                 styles.segmentText,
-                { color: mode === 'scan' ? colors.foreground : colors.mutedForeground },
+                { color: mode === 'scan' ? colors.primary : colors.mutedForeground },
               ]}
             >
               QR Code
@@ -253,20 +277,20 @@ export default function PairingScreen() {
             style={[
               styles.segmentItem,
               mode === 'manual' && {
-                backgroundColor: colors.card,
-                borderColor: colors.border,
+                backgroundColor: colors.primaryMuted,
+                borderColor: 'transparent',
               },
             ]}
             onPress={() => setMode('manual')}
           >
             <SettingsIcon
               size={15}
-              color={mode === 'manual' ? colors.foreground : colors.mutedForeground}
+              color={mode === 'manual' ? colors.primary : colors.mutedForeground}
             />
             <Text
               style={[
                 styles.segmentText,
-                { color: mode === 'manual' ? colors.foreground : colors.mutedForeground },
+                { color: mode === 'manual' ? colors.primary : colors.mutedForeground },
               ]}
             >
               Manual
@@ -275,9 +299,14 @@ export default function PairingScreen() {
         </View>
 
         {mode === 'scan' ? (
-          <Card style={styles.card}>
-            <View style={[styles.scanIcon, { backgroundColor: colors.primaryMuted }]}>
-              <QrCode size={28} color={colors.primary} />
+          <Card variant="elevated" style={[styles.card, { shadowColor: colors.shadow }]}>
+            <View
+              style={[
+                styles.scanIcon,
+                { backgroundColor: colors.primaryMuted, borderColor: colors.primary + '33' },
+              ]}
+            >
+              <QrCode size={28} color={colors.primary} strokeWidth={2} />
             </View>
             <Text style={[styles.cardTitle, { color: colors.foreground }]}>Parear com o PC</Text>
             <Text style={[styles.cardText, { color: colors.mutedForeground }]}>
@@ -462,39 +491,48 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   content: {
-    paddingHorizontal: 16,
-    gap: 14,
+    paddingHorizontal: 18,
+    gap: 16,
   },
+  glow: { position: 'absolute', top: -30, left: 0, right: 0 },
   hero: {
-    flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    paddingTop: 6,
+    paddingTop: 18,
+    gap: 6,
   },
   logo: {
-    width: 42,
-    height: 42,
-    borderRadius: 13,
+    width: 58,
+    height: 58,
+    borderRadius: 19,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
+    marginBottom: 8,
   },
-  heroText: {
-    flex: 1,
+  eyebrow: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 2.2,
+    marginBottom: 2,
   },
   title: {
-    fontSize: 20,
+    fontSize: 29,
     fontWeight: '700',
-    letterSpacing: -0.3,
+    letterSpacing: -0.9,
   },
   subtitle: {
-    fontSize: 12.5,
-    marginTop: 1,
+    fontSize: 13.5,
+    lineHeight: 19,
+    marginTop: 2,
+    textAlign: 'center',
+    maxWidth: 290,
   },
   segment: {
     flexDirection: 'row',
-    borderRadius: radius.md,
-    padding: 3,
-    gap: 3,
+    borderRadius: radius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 4,
+    gap: 4,
   },
   segmentItem: {
     flex: 1,
@@ -512,17 +550,24 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   card: {
-    padding: 18,
+    padding: 20,
     alignItems: 'stretch',
+    borderWidth: 0,
+    borderRadius: 24,
+    shadowOpacity: 0.22,
+    shadowRadius: 22,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 8,
   },
   scanIcon: {
-    width: 54,
-    height: 54,
-    borderRadius: 16,
+    width: 62,
+    height: 62,
+    borderRadius: 20,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
     alignSelf: 'center',
-    marginBottom: 12,
+    marginBottom: 14,
   },
   cardTitle: {
     fontSize: 16.5,
@@ -550,11 +595,11 @@ const styles = StyleSheet.create({
   commandText: {
     fontSize: 12.5,
     fontWeight: '600',
-    fontFamily: 'Menlo',
+    fontFamily: fonts.mono,
     flex: 1,
   },
   inlineMono: {
-    fontFamily: 'Menlo',
+    fontFamily: fonts.mono,
     fontSize: 12,
   },
   field: {
@@ -602,7 +647,7 @@ const styles = StyleSheet.create({
   statusValue: {
     fontSize: 11.5,
     marginTop: 1,
-    fontFamily: 'Menlo',
+    fontFamily: fonts.mono,
   },
   disconnect: {
     marginTop: 8,

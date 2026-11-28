@@ -1,7 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { TextInput, View, Text, StyleSheet, StyleProp, ViewStyle } from 'react-native';
 import { useTheme } from '@/hooks/useTheme';
-import { radius } from '@/theme';
+import { fonts, radius } from '@/theme';
 
 interface InputProps extends React.ComponentPropsWithoutRef<typeof TextInput> {
   label?: string;
@@ -14,10 +14,11 @@ interface InputProps extends React.ComponentPropsWithoutRef<typeof TextInput> {
 
 export const Input = React.forwardRef<React.ComponentRef<typeof TextInput>, InputProps>(
   (
-    { label, error, helperText, leftIcon, rightIcon, style, containerStyle, ...props },
+    { label, error, helperText, leftIcon, rightIcon, style, containerStyle, onFocus, onBlur, ...props },
     ref
   ) => {
     const { colors } = useTheme();
+    const [focused, setFocused] = useState(false);
 
     return (
       <View style={[styles.container, containerStyle]}>
@@ -28,8 +29,10 @@ export const Input = React.forwardRef<React.ComponentRef<typeof TextInput>, Inpu
           style={[
             styles.inputWrapper,
             {
-              borderColor: error ? colors.destructive : colors.inputBorder,
+              borderColor: error ? colors.destructive : focused ? colors.ring : colors.inputBorder,
               backgroundColor: colors.input,
+              shadowColor: focused ? colors.ring : colors.shadow,
+              shadowOpacity: focused ? 0.18 : 0,
             },
           ]}
         >
@@ -37,6 +40,15 @@ export const Input = React.forwardRef<React.ComponentRef<typeof TextInput>, Inpu
           <TextInput
             ref={ref}
             placeholderTextColor={colors.mutedForeground}
+            selectionColor={colors.primary}
+            onFocus={(event) => {
+              setFocused(true);
+              onFocus?.(event);
+            }}
+            onBlur={(event) => {
+              setFocused(false);
+              onBlur?.(event);
+            }}
             style={[styles.input, { color: colors.foreground }, style]}
             {...props}
           />
@@ -59,25 +71,30 @@ const styles = StyleSheet.create({
     width: '100%',
   },
   label: {
-    fontSize: 12.5,
-    fontWeight: '600',
-    marginBottom: 6,
+    fontSize: 11.5,
+    fontWeight: '700',
+    letterSpacing: 0.5,
+    textTransform: 'uppercase',
+    marginBottom: 7,
   },
   inputWrapper: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     borderRadius: radius.md,
-    paddingHorizontal: 12,
-    minHeight: 42,
+    paddingHorizontal: 14,
+    minHeight: 48,
+    shadowOffset: { width: 0, height: 0 },
+    shadowRadius: 10,
   },
   iconWrapper: {
     paddingHorizontal: 4,
   },
   input: {
     flex: 1,
-    fontSize: 15,
-    paddingVertical: 10,
+    fontSize: 15.5,
+    fontFamily: fonts.ui,
+    paddingVertical: 12,
   },
   errorText: {
     fontSize: 12,

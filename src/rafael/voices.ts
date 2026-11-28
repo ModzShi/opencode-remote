@@ -11,6 +11,7 @@ export interface FishVoice {
  */
 export const FISH_VOICES: FishVoice[] = [
   { id: '620fbba75326480b8aa6bae8974ace0c', name: 'Rafael (sua voz)', lang: 'pt' },
+  { id: '6706ba76699949ca9db6801eb9f922a0', name: 'Siel', lang: 'pt' },
   { id: '0b12d715e4c741399594fccb12d4bbe2', name: 'São Cipriano', lang: 'pt' },
   { id: '04736e4d6a644abab81e601a7d2ae4b9', name: 'Waldo Morais', lang: 'pt' },
   { id: '94e794d95de94a38864d1d8930d903a5', name: 'Skeeper en español latino', lang: 'pt' },

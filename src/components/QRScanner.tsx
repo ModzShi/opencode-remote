@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -35,14 +35,16 @@ export function QRScanner({ visible, onClose, onScan, hapticsEnabled = true }: Q
   const scannedRef = useRef(false);
   const askedRef = useRef(false);
   const resetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lineAnim = useRef(new Animated.Value(0)).current;
+  const lineAnim = useMemo(() => new Animated.Value(0), []);
 
   useEffect(() => {
     if (!visible) {
       scannedRef.current = false;
       askedRef.current = false;
+      /* eslint-disable react-hooks/set-state-in-effect -- reseta a UI local ao fechar a câmera */
       setTorch(false);
       setMountError(null);
+      /* eslint-enable react-hooks/set-state-in-effect */
       if (resetTimer.current) clearTimeout(resetTimer.current);
       return;
     }
