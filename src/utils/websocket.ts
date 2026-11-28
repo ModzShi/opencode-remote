@@ -25,12 +25,31 @@ import {
 } from '@/utils/library';
 import { basicAuthHeader } from './base64';
 import { buildSseEndpoint, exchangePairingCode } from './pairing';
+import { stripPersona } from '@/rafael/persona';
 
 type MessageHandler = (message: any) => void;
 
 const MAX_RECONNECT_ATTEMPTS = 5;
 const RECONNECT_BASE_DELAY = 1000;
 const CONNECT_TIMEOUT = 15000;
+
+function refValue(ref: any): string | undefined {
+  const id = String(ref?.id ?? '');
+  if (!id) return undefined;
+  const providerID = String(ref?.providerID ?? '');
+  const base = providerID ? providerID + '/' + id : id;
+  const variant = String(ref?.variant ?? '');
+  return variant ? base + '#' + variant : base;
+}
+
+/** Títulos gerados pelo PC podem vir com o bloco de contexto junto. */
+function sessionTitle(input: unknown, fallback = 'Nova sessão'): string {
+  const value = stripPersona(String(input ?? ''))
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return (value || fallback).slice(0, 120);
+}
 
 /**
  * Parse SSE (Server-Sent Events) stream.
@@ -312,7 +331,7 @@ class OpenCodeSSE {
         if (session?.id) {
           store.addSession({
             id: session.id,
-            name: session.title ?? 'Nova sessão',
+            name: sessionTitle(session.title),
             status: 'idle',
             workingDirectory: session.location?.directory ?? '',
             lastActivity: session.time?.updated ?? created,
@@ -323,7 +342,7 @@ class OpenCodeSSE {
 
       case 'session.renamed':
         if (sessionId && data.title) {
-          store.updateSession(sessionId, { name: data.title, lastActivity: created });
+          store.updateSession(sessionId, { name: sessionTitle(data.title), lastActivity: created });
         }
         break;
 
@@ -339,9 +358,9 @@ class OpenCodeSSE {
             id: data.inboxID ?? `user_${created}`,
             sessionId,
             role: 'user',
-            content: text,
+            content: stripPersona(text),
             timestamp: created,
-            parts: [{ type: 'text', text }],
+            parts: [{ type: 'text', text: stripPersona(text) }],
           });
           store.updateSession(sessionId, { lastActivity: created });
         }
@@ -723,7 +742,7 @@ class OpenCodeSSE {
       .filter((item: any) => item && typeof item.id === 'string')
       .map((item: any) => ({
         id: item.id as string,
-        name: (item.title as string) ?? 'Sessão sem título',
+        name: sessionTitle(item.title, 'Sessão sem título'),
         status: 'idle' as const,
         workingDirectory: item.location?.directory ?? '',
         lastActivity: item.time?.updated ?? Date.now(),
@@ -986,10 +1005,6 @@ class OpenCodeSSE {
     if (request) useAppStore.getState().setPendingPermission(toPendingPermission(request, sessionId));
   }
 
-  /**
-   * Create a new session via HTTP POST.
-   * Uses /api/session endpoint.
-   */
   /** Troca o agente ativo da sessão (ex.: 'rafael'). */
   async setSessionAgent(sessionId: string, agent: string): Promise<boolean> {
     if (!sessionId) return false;
@@ -1001,23 +1016,62 @@ class OpenCodeSSE {
     return payload !== null;
   }
 
-  async createSession(): Promise<string | null> {
-    const payload = await this.request('/api/session', {
+  /**
+   * Cria a sessão já com o modelo escolhido. O servidor aceita `model` no
+   * create; aplicar depois deixava o primeiro prompt cair no padrão do PC.
+   */
+  async createSession(
+    model?: Pick<ModelOption, 'value' | 'providerID' | 'modelID'> & { variant?: string }
+  ): Promise<string | null> {
+    let modelRef: { id: string; providerID: string; variant?: string } | null = null;
+    if (model?.value) {
+      const slash = model.value.indexOf('/');
+      const providerID = model.providerID ?? (slash > 0 ? model.value.slice(0, slash) : '');
+      const raw = model.modelID ?? (slash > 0 ? model.value.slice(slash + 1) : model.value);
+      const hash = raw.indexOf('#');
+      const id = hash >= 0 ? raw.slice(0, hash) : raw;
+      const variant = model.variant ?? (hash >= 0 ? raw.slice(hash + 1) : undefined);
+      if (providerID && id) {
+        modelRef = { providerID, id, ...(variant ? { variant } : {}) };
+      }
+    }
+
+    const body: Record<string, unknown> = { agent: 'build' };
+    if (modelRef) body.model = modelRef;
+
+    let payload = await this.request('/api/session', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: '{}',
+      body: JSON.stringify(body),
     });
+
+    // Compatibilidade: servidores antigos podem recusar model/agent no create.
+    if (!payload) {
+      payload = await this.request('/api/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+    }
 
     const created = payload?.data;
     if (!created || typeof created.id !== 'string') return null;
 
+    let appliedModel = refValue(created.model);
+    if (!created.model?.id && model) {
+      const ok = await this.setSessionModel(created.id, model);
+      if (ok) appliedModel = refValue(modelRef);
+    }
+
     const store = useAppStore.getState();
     store.addSession({
       id: created.id,
-      name: created.title ?? 'Nova sessão',
+      name: sessionTitle(created.title),
       status: 'idle',
       workingDirectory: created.location?.directory ?? '',
       lastActivity: created.time?.updated ?? Date.now(),
+      agent: typeof created.agent === 'string' ? created.agent : 'build',
+      model: appliedModel,
     });
     store.setActiveSession(created.id);
     store.setMessages(created.id, []);

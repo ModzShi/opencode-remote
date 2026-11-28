@@ -34,6 +34,7 @@ import { Avatar } from '@/components/Avatar';
 import { Composer } from '@/components/Composer';
 import { ModelSheet } from '@/components/ModelSheet';
 import { getDefaultModel, getModelProbe, refreshModels, useModels } from '@/rafael/models';
+import { withPersona } from '@/rafael/persona';
 import { SessionPicker } from '@/components/SessionPicker';
 import { radius, space } from '@/theme';
 
@@ -113,6 +114,9 @@ export function TerminalScreen() {
   const listRef = useRef<FlatList<OpenCodeMessage>>(null);
   const follow = useRef(true);
   const streamingRef = useRef(false);
+  // O contrato de execução vai na primeira mensagem de cada sessão. Repetir
+  // em todas gastaria contexto sem melhorar o comportamento.
+  const briefed = useRef<Set<string>>(new Set());
 
   const activeSession = sessions.find((session) => session.id === activeSessionId);
   const running = activeSession?.status === 'running';
@@ -155,11 +159,6 @@ export function TerminalScreen() {
   const applyModel = useCallback(
     async (option: ModelOption | null) => {
       setModelSheet(false);
-      if (!activeSessionId) {
-        setNotice('Pareie o app com o PC primeiro');
-        return;
-      }
-
       let target = option;
       if (!target) {
         target = getDefaultModel();
@@ -175,6 +174,11 @@ export function TerminalScreen() {
 
       haptic('tap');
       setSettings({ rafaelAgentModel: target.value, rafaelAgentVariant: target.variant ?? '' });
+      if (!activeSessionId) {
+        setNotice(`modelo padrão: ${modelDisplayLabel(target)}`);
+        return;
+      }
+
       const ok = await websocket.setSessionModel(activeSessionId, target);
       if (!ok) {
         setNotice('O PC não aceitou trocar o modelo');
@@ -377,7 +381,10 @@ export function TerminalScreen() {
       setAttaching(false);
     }
 
-    const ok = await websocket.sendCommand(text || 'Analise o anexo.', activeSessionId, files);
+    const firstMessage = !briefed.current.has(activeSessionId);
+    const command = firstMessage ? withPersona(text || 'Analise o anexo.') : text || 'Analise o anexo.';
+    const ok = await websocket.sendCommand(command, activeSessionId, files);
+    if (ok && firstMessage) briefed.current.add(activeSessionId);
     if (!ok) {
       haptic('error');
       setDraft(text);
@@ -398,15 +405,25 @@ export function TerminalScreen() {
 
   const handleCreate = useCallback(async () => {
     setCreating(true);
-    const id = await websocket.createSession();
+    const slash = modelBase.indexOf('/');
+    const target = slash > 0
+      ? {
+          value: modelBase,
+          providerID: modelBase.slice(0, slash),
+          modelID: modelBase.slice(slash + 1),
+          variant: modelVariant || undefined,
+        }
+      : undefined;
+    const id = await websocket.createSession(target);
     setCreating(false);
     if (!id) {
       setNotice('Não foi possível criar a sessão.');
       return;
     }
+    if (target) setPicked({ session: id, value: modelValue });
     haptic('success');
     setPickerOpen(false);
-  }, []);
+  }, [modelBase, modelVariant, modelValue]);
 
   const renderItem = useCallback(
     ({ item, index }: { item: OpenCodeMessage; index: number }) => {

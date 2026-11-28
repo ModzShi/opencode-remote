@@ -150,6 +150,8 @@ export function RafaelScreen() {
   const lastSpoken = useRef('');
   const heardRef = useRef('');
   const sentRef = useRef(false);
+  // Contexto de voz/execução uma vez por sessão (e ao trocar de voz).
+  const briefed = useRef<Set<string>>(new Set());
   const sendTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const session = sessions.find((item) => item.id === activeSessionId);
@@ -401,7 +403,10 @@ export function RafaelScreen() {
       setHeard('');
       heardRef.current = '';
       stopSpeaking();
-      const ok = await websocket.sendCommand(withPersona(text, voiceId), activeSessionId);
+      const briefKey = activeSessionId + ':' + String(voiceId ?? '');
+      const firstMessage = !briefed.current.has(briefKey);
+      const ok = await websocket.sendCommand(firstMessage ? withPersona(text, voiceId) : text, activeSessionId);
+      if (ok && firstMessage) briefed.current.add(briefKey);
       setSending(false);
       if (!ok) {
         haptic('error');
