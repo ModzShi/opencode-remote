@@ -118,6 +118,7 @@ export interface OpenCodeMessage {
   timestamp: number;
   parts?: MessagePart[];
   streaming?: boolean;
+  interrupted?: boolean;
   error?: string;
   model?: string;
   agent?: string;

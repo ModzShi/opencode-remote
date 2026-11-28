@@ -26,6 +26,8 @@ const STEPS: Record<OrbState, Step> = {
   connecting: { energy: 0.34, speed: 1.5 },
   listening: { energy: 0.72, speed: 2.6 },
   thinking: { energy: 0.38, speed: 1.9 },
+  analyzing: { energy: 0.62, speed: 2.5 },
+  working: { energy: 0.9, speed: 4.2 },
   speaking: { energy: 0.56, speed: 3.1 },
   error: { energy: 0.5, speed: 2.2 },
   disabled: { energy: 0.06, speed: 0.2 },

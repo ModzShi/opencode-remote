@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Dimensions,
   Keyboard,
@@ -14,15 +15,15 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ArrowUp, ChevronDown, Keyboard as KeyboardIcon, ShieldAlert, Sparkles, X } from 'lucide-react-native';
+import { ArrowUp, ChevronDown, Keyboard as KeyboardIcon, ShieldAlert, Sparkles, Square, X } from 'lucide-react-native';
 import { useAppStore } from '@/store';
 import { websocket } from '@/utils/websocket';
 import { haptic } from '@/utils/haptics';
 import { Orb, findOrbStyle, type OrbState } from '@/rafael/Orb';
 import { getDefaultModel, getModelProbe, refreshModels, useModels } from '@/rafael/models';
 import { ModelSheet } from '@/components/ModelSheet';
-import { speak, stopSpeaking, voiceReady, warmVoice } from '@/rafael/voice';
-import type { AgentOption, ModelOption } from '@/types';
+import { speak, stopSpeaking, subscribeSpeaking, voiceReady, warmVoice } from '@/rafael/voice';
+import type { AgentOption, ModelOption, ToolPart } from '@/types';
 import { modelDisplayLabel } from '@/utils/models';
 import { withPersona, isSiel } from '@/rafael/persona';
 import { captionText } from '@/utils/text';
@@ -40,6 +41,18 @@ const VoiceListener = (() => {
 /* eslint-enable @typescript-eslint/no-require-imports */
 
 const EXIT_WORDS = ['sair do modo rafael', 'sair do modo', 'desligar rafael', 'fechar rafael'];
+const STOP_WORDS = new Set([
+  'para',
+  'pare',
+  'parar',
+  'para tudo',
+  'pare tudo',
+  'interrompe',
+  'interromper',
+  'cancela',
+  'cancelar',
+  'stop',
+]);
 const LISTEN_TIMEOUT = 20000;
 const SEND_DELAY = 220;
 
@@ -138,6 +151,8 @@ export function RafaelScreen() {
   const [listening, setListening] = useState(false);
   const [heard, setHeard] = useState('');
   const [sending, setSending] = useState(false);
+  const [audioSpeaking, setAudioSpeaking] = useState(false);
+  const [interrupting, setInterrupting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [modelSheet, setModelSheet] = useState(false);
   const [modelsLoading, setModelsLoading] = useState(false);
@@ -178,29 +193,51 @@ export function RafaelScreen() {
     return undefined;
   }, [messages]);
 
+  const runningTool = lastAssistant?.parts?.find(
+    (part): part is ToolPart => part.type === 'tool' && part.status === 'running'
+  );
+  const parts = lastAssistant?.parts ?? [];
+  let lastReasoning = -1;
+  let lastText = -1;
+  for (let index = 0; index < parts.length; index += 1) {
+    if (parts[index].type === 'reasoning') lastReasoning = index;
+    else if (parts[index].type === 'text') lastText = index;
+  }
+  // O orbe "analisa" enquanto o raciocínio é a parte mais nova; quando o texto
+  // começa a sair, ele passa para a animação de fala.
+  const analyzing = Boolean(lastAssistant?.streaming && lastReasoning > lastText);
+
   const orbState: OrbState = !VoiceListener
     ? 'error'
     : connectionStatus !== 'connected'
       ? 'connecting'
-      : listening || writing || sending
-        ? 'listening'
-        : running
-          ? lastAssistant?.streaming
-            ? 'speaking'
-            : 'thinking'
-          : 'idle';
+      : audioSpeaking
+        ? 'speaking'
+        : listening || writing || sending
+          ? 'listening'
+          : running
+            ? runningTool
+              ? 'working'
+              : analyzing
+                ? 'analyzing'
+                : lastAssistant?.streaming
+                  ? 'speaking'
+                  : 'thinking'
+            : 'idle';
 
   const subtitle = useMemo(() => {
     if (notice) return captionText(notice, 200);
     if (listening) return heard.trim() ? captionText(heard, 200) : 'Pode falar…';
     if (writing && draft.trim().length > 0) return captionText(draft, 220);
+    if (runningTool) return `Executando ${captionText(runningTool.name, 80)}…`;
+    if (analyzing) return 'Analisando o problema…';
     const text = lastAssistant?.content?.trim();
     if (text) return captionText(text, 240);
     if (running || sending) return 'Pensando…';
     const mine = lastUser?.content?.trim();
     if (mine) return captionText(mine, 180);
     return VoiceListener ? 'Toque no orbe e fale comigo.' : 'Digite: o ditado precisa da versão mais nova.';
-  }, [draft, heard, lastAssistant, lastUser, listening, notice, running, sending, writing]);
+  }, [analyzing, draft, heard, lastAssistant, lastUser, listening, notice, running, runningTool, sending, writing]);
 
   // O texto chega em fluxo: agrupa as atualizações para não custar caro.
   const [shownSubtitle, setShownSubtitle] = useState(subtitle);
@@ -247,7 +284,7 @@ export function RafaelScreen() {
   // Rafael fala a resposta quando o streaming termina.
   useEffect(() => {
     if (!voiceReady.speech) return;
-    if (!lastAssistant || lastAssistant.streaming || listening) return;
+    if (!lastAssistant || lastAssistant.streaming || listening || lastAssistant.interrupted) return;
     const text = lastAssistant.content?.trim();
     if (!text || text === lastSpoken.current) return;
     lastSpoken.current = text;
@@ -257,6 +294,8 @@ export function RafaelScreen() {
   useEffect(() => {
     warmVoice();
   }, []);
+
+  useEffect(() => subscribeSpeaking(setAudioSpeaking), []);
 
   useEffect(() => () => {
     stopSpeaking();
@@ -286,6 +325,26 @@ export function RafaelScreen() {
     },
     [activeSessionId]
   );
+
+  const interruptTask = useCallback(async () => {
+    if (!activeSessionId || interrupting) return;
+    haptic('tap');
+    stopSpeaking();
+    setInterrupting(true);
+    const result = await websocket.interruptSession(activeSessionId);
+    setInterrupting(false);
+    if (result === null) {
+      haptic('error');
+      setNotice('Não consegui interromper a tarefa.');
+      return;
+    }
+    if (!result) {
+      setNotice('Nada em execução agora.');
+      return;
+    }
+    haptic('success');
+    setNotice('Tarefa interrompida.');
+  }, [activeSessionId, interrupting]);
 
   const applyModel = useCallback(
     async (option: ModelOption | null) => {
@@ -385,6 +444,23 @@ export function RafaelScreen() {
         }
       }
 
+      const stopCommand = normalized
+        .replace(/[.!?]+$/, '')
+        .replace(/^(pode|por favor)\s+/, '')
+        .replace(/\s+(a\s+|o\s+)?(tarefa|execucao|trabalho|agora)$/, '')
+        .trim();
+      if (STOP_WORDS.has(stopCommand)) {
+        setHeard('');
+        heardRef.current = '';
+        if (!running) {
+          stopSpeaking();
+          setNotice('Tudo parado.');
+          return;
+        }
+        await interruptTask();
+        return;
+      }
+
       // "troca para o modelo X" é resolvido aqui, sem ir para o agente.
       const modelIntent = parseModelIntent(text);
       if (modelIntent) {
@@ -418,7 +494,7 @@ export function RafaelScreen() {
         setDraft('');
       }
     },
-    [activeSessionId, answerPermission, close, handleModelIntent, voiceId]
+    [activeSessionId, answerPermission, close, handleModelIntent, interruptTask, running, voiceId]
   );
 
   const stopListening = useCallback(() => {
@@ -626,9 +702,13 @@ export function RafaelScreen() {
         ? 'ouvindo'
         : orbState === 'thinking'
           ? 'pensando'
-          : orbState === 'speaking'
-            ? 'falando'
-            : 'pronto';
+          : orbState === 'analyzing'
+            ? 'analisando'
+            : orbState === 'working'
+              ? 'executando'
+              : orbState === 'speaking'
+                ? 'falando'
+                : 'pronto';
 
   return (
     <View style={styles.root}>
@@ -648,6 +728,23 @@ export function RafaelScreen() {
           <View style={styles.brandDot} />
           <Text style={styles.brand}>{isSiel(voiceId) ? 'SIEL' : 'RAFAEL'}</Text>
           <Text style={styles.status}>{statusLabel}</Text>
+          {running ? (
+            <Pressable
+              onPress={interruptTask}
+              disabled={interrupting}
+              accessibilityRole="button"
+              accessibilityLabel="Interromper tarefa"
+              hitSlop={8}
+              style={[styles.stopTask, { opacity: interrupting ? 0.55 : 1 }]}
+            >
+              {interrupting ? (
+                <ActivityIndicator size="small" color="#ff6b6b" />
+              ) : (
+                <Square size={9} color="#ff6b6b" fill="#ff6b6b" strokeWidth={2.2} />
+              )}
+              <Text style={styles.stopTaskText}>parar</Text>
+            </Pressable>
+          ) : null}
         </View>
         <Pressable onPress={close} hitSlop={12} style={styles.close}>
           <X size={18} color="#8a8f9c" strokeWidth={2.2} />
@@ -791,6 +888,23 @@ const styles = StyleSheet.create({
   brandDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: '#7ee7ff' },
   brand: { color: '#ffffff', fontSize: 11, fontWeight: '800', letterSpacing: 5.5 },
   status: { color: '#5c5c5c', fontSize: 10.5, letterSpacing: 2.4, textTransform: 'uppercase' },
+  stopTask: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginLeft: 2,
+    paddingHorizontal: 7,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,107,107,0.12)',
+  },
+  stopTaskText: {
+    color: '#ff6b6b',
+    fontSize: 9.5,
+    fontWeight: '700',
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
+  },
   close: { padding: 6 },
   body: { flex: 1, justifyContent: 'space-between' },
   orbArea: { flex: 1, alignItems: 'center', justifyContent: 'center' },

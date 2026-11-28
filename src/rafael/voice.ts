@@ -21,7 +21,7 @@ type AudioModule = {
 
 type FishModule = {
   fishReady: boolean;
-  speakFish: (text: string, onFail?: (speech: string) => void) => boolean;
+  speakFish: (text: string, onFail?: (speech: string) => void, onDone?: () => void) => boolean;
   stopFish: () => void;
   warmFish?: () => Promise<void>;
 };
@@ -50,15 +50,59 @@ try {
 /* eslint-enable @typescript-eslint/no-require-imports */
 
 export const voiceReady = {
-  speech: Speech !== null,
+  speech: Speech !== null || (Fish !== null && Fish.fishReady),
   mic: Audio !== null,
   fish: Fish !== null && Fish.fishReady,
 };
 
 let speaking = false;
+// A fala é serializada: uma resposta nova não corta a anterior. Guardamos só
+// a mais recente; quando a atual termina, ela é falada por último.
+let pending: string | null = null;
+let runId = 0;
+const speakingListeners = new Set<(value: boolean) => void>();
 
-function speakNative(clean: string) {
-  if (!Speech) return;
+function setSpeaking(next: boolean) {
+  if (speaking === next) return;
+  speaking = next;
+  speakingListeners.forEach((listener) => {
+    try {
+      listener(next);
+    } catch {
+      // um ouvinte com erro não pode parar a fila
+    }
+  });
+}
+
+export function subscribeSpeaking(listener: (value: boolean) => void) {
+  speakingListeners.add(listener);
+  listener(speaking);
+  return () => {
+    speakingListeners.delete(listener);
+  };
+}
+
+function finish(id: number) {
+  if (id !== runId) return;
+  if (useAppStore.getState().settings.rafaelSummary === 'off') {
+    pending = null;
+    setSpeaking(false);
+    return;
+  }
+  if (pending) {
+    const next = pending;
+    pending = null;
+    start(next);
+    return;
+  }
+  setSpeaking(false);
+}
+
+function speakNative(clean: string, id: number) {
+  if (!Speech) {
+    finish(id);
+    return;
+  }
   const speed = useAppStore.getState().settings.rafaelVoiceSpeed ?? 1.25;
   // Depois do microfone o iOS pode continuar no modo "gravar", que toca no
   // alto-falante de ouvido (bem baixo). Volta para o alto-falante normal.
@@ -69,25 +113,43 @@ function speakNative(clean: string) {
   }).catch(() => undefined);
   try {
     Speech.stop();
-    speaking = true;
     Speech.speak(clean, {
       language: 'pt-BR',
       rate: Math.min(2, 1.02 * speed),
       volume: 1,
       pitch: 1,
-      onDone: () => {
-        speaking = false;
-      },
-      onStopped: () => {
-        speaking = false;
-      },
-      onError: () => {
-        speaking = false;
-      },
+      onDone: () => finish(id),
+      onStopped: () => finish(id),
+      onError: () => finish(id),
     });
   } catch {
-    speaking = false;
+    finish(id);
   }
+}
+
+function start(clean: string) {
+  const id = ++runId;
+  setSpeaking(true);
+  if (Fish?.fishReady) {
+    try {
+      if (
+        Fish.speakFish(
+          clean,
+          (speech) => {
+            // A nuvem falhou: usa a voz do sistema para não ficar em silêncio.
+            if (id !== runId) return;
+            speakNative(speech.slice(0, 600), id);
+          },
+          () => finish(id)
+        )
+      ) {
+        return;
+      }
+    } catch {
+      // cai para a voz nativa
+    }
+  }
+  speakNative(clean.slice(0, 600), id);
 }
 
 export function speak(text: string) {
@@ -97,23 +159,12 @@ export function speak(text: string) {
   // Ajuste "sem voz": não fala nada.
   if (useAppStore.getState().settings.rafaelSummary === 'off') return;
 
-  if (Fish?.fishReady) {
-    try {
-      if (
-        Fish.speakFish(clean, (speech) => {
-          // A nuvem falhou: usa a voz do sistema para não ficar em silêncio.
-          speakNative(speech.slice(0, 600));
-        })
-      ) {
-        speaking = true;
-        return;
-      }
-    } catch {
-      // cai para a voz nativa
-    }
+  if (speaking) {
+    pending = clean;
+    return;
   }
-
-  speakNative(clean.slice(0, 600));
+  pending = null;
+  start(clean);
 }
 
 /** Aquece o modo de áudio (chamado ao abrir o Rafael). */
@@ -131,6 +182,10 @@ export function warmVoice() {
 }
 
 export function stopSpeaking() {
+  // Interrupção do usuário: para a fala atual e descarta a próxima.
+  runId += 1;
+  pending = null;
+  setSpeaking(false);
   if (Fish) {
     try {
       Fish.stopFish();
@@ -145,7 +200,6 @@ export function stopSpeaking() {
       // ignora: módulo nativo ausente
     }
   }
-  speaking = false;
 }
 
 export const isSpeaking = () => speaking;

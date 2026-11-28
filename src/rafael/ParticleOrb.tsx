@@ -4,7 +4,16 @@ import Svg, { Path } from 'react-native-svg';
 import { paletteAt, type Palette } from './palette';
 import { tickSignal } from './signal';
 
-export type OrbState = 'idle' | 'connecting' | 'listening' | 'thinking' | 'speaking' | 'error' | 'disabled';
+export type OrbState =
+  | 'idle'
+  | 'connecting'
+  | 'listening'
+  | 'thinking'
+  | 'analyzing'
+  | 'working'
+  | 'speaking'
+  | 'error'
+  | 'disabled';
 
 interface ParticleOrbProps {
   size: number;
@@ -53,14 +62,17 @@ type Params = {
 };
 
 /*
- * Sem giro e sem zoom: o orbe fica parado no lugar. 'pensando' usa a mesma
- * animação de 'conectando' (anel) e 'ouvindo' usa a de 'falando' (vibração forte).
+ * Sem giro e sem zoom: o orbe fica parado no lugar. 'analisando' varre um anel
+ * com pulsos; 'executando' agita as partículas como trabalho pesado. 'pensando'
+ * usa a mesma animação de 'conectando' e 'ouvindo' a de 'falando'.
  */
 const STATES: Record<OrbState, Params> = {
   idle: { breathe: 0.07, drift: 1, ripple: 0, swell: 0.05, pulse: 0, ring: 0, jitter: 0, shake: 0, alpha: 0.74 },
   connecting: { breathe: 0.03, drift: 0.3, ripple: 0, swell: 0.02, pulse: 0.08, ring: 1, jitter: 0, shake: 0, alpha: 0.82 },
   listening: { breathe: 0.02, drift: 0, ripple: 1, swell: 0.3, pulse: 0, ring: 0, jitter: 0.7, shake: 0, alpha: 0.94 },
   thinking: { breathe: 0.03, drift: 0.3, ripple: 0, swell: 0.02, pulse: 0.08, ring: 1, jitter: 0, shake: 0, alpha: 0.82 },
+  analyzing: { breathe: 0.02, drift: 0.55, ripple: 0.18, swell: 0.12, pulse: 0.32, ring: 0.82, jitter: 0.08, shake: 0, alpha: 0.92 },
+  working: { breathe: 0.03, drift: 1.25, ripple: 0.82, swell: 0.42, pulse: 0.22, ring: 0.18, jitter: 0.34, shake: 0, alpha: 0.96 },
   speaking: { breathe: 0.02, drift: 0, ripple: 0.35, swell: 0.28, pulse: 0, ring: 0, jitter: 0.45, shake: 0, alpha: 0.94 },
   error: { breathe: 0, drift: 0, ripple: 0, swell: 0, pulse: 0, ring: 0, jitter: 0.5, shake: 1, alpha: 0.86 },
   disabled: { breathe: 0, drift: 0, ripple: 0, swell: 0, pulse: 0, ring: 0, jitter: 0, shake: 0, alpha: 0.45 },

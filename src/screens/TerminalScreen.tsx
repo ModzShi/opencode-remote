@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Animated,
   FlatList,
@@ -20,7 +21,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, RadialGradient, Rect, Stop } from 'react-native-svg';
-import { ArrowDown, ChevronDown, Cpu, Download, Plus, QrCode, RefreshCw, Sparkles } from 'lucide-react-native';
+import { ArrowDown, ChevronDown, Cpu, Download, Plus, QrCode, RefreshCw, Sparkles, Square } from 'lucide-react-native';
 import { useTheme } from '@/hooks/useTheme';
 import { useAppStore } from '@/store';
 import { websocket } from '@/utils/websocket';
@@ -93,6 +94,7 @@ export function TerminalScreen() {
   const [picked, setPicked] = useState<{ session: string | null; value: string } | null>(null);
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [attaching, setAttaching] = useState(false);
+  const [interrupting, setInterrupting] = useState(false);
   const pendingPermission = useAppStore((state) => state.pendingPermission);
   const setSettings = useAppStore((state) => state.setSettings);
 
@@ -111,6 +113,25 @@ export function TerminalScreen() {
     },
     [activeSessionId]
   );
+
+  const interruptTask = useCallback(async () => {
+    if (!activeSessionId || interrupting) return;
+    haptic('tap');
+    setInterrupting(true);
+    const result = await websocket.interruptSession(activeSessionId);
+    setInterrupting(false);
+    if (result === null) {
+      haptic('error');
+      setNotice('Não consegui interromper a tarefa');
+      return;
+    }
+    if (!result) {
+      setNotice('Nada em execução agora');
+      return;
+    }
+    haptic('success');
+    setNotice('Tarefa interrompida');
+  }, [activeSessionId, interrupting]);
 
   const listRef = useRef<FlatList<OpenCodeMessage>>(null);
   const follow = useRef(true);
@@ -563,6 +584,29 @@ export function TerminalScreen() {
             {subtitle}
           </Text>
         </View>
+        {running ? (
+          <Pressable
+            onPress={interruptTask}
+            disabled={interrupting}
+            accessibilityRole="button"
+            accessibilityLabel="Interromper tarefa"
+            style={({ pressed }) => [
+              styles.iconButton,
+              {
+                backgroundColor: colors.errorSurface,
+                opacity: pressed || interrupting ? 0.6 : 1,
+                marginRight: 6,
+              },
+            ]}
+          >
+            {interrupting ? (
+              <ActivityIndicator size="small" color={colors.destructive} />
+            ) : (
+              <Square size={14} color={colors.destructive} fill={colors.destructive} strokeWidth={2.4} />
+            )}
+          </Pressable>
+        ) : null}
+
         <Pressable
           onPress={() => {
             haptic('light');

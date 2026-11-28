@@ -238,7 +238,11 @@ export function stopFish(): void {
  * Se a nuvem falhar logo no primeiro pedaço, chama onFail para o app usar a
  * voz nativa — melhor uma voz diferente do que silêncio.
  */
-export function speakFish(text: string, onFail?: (speech: string) => void): boolean {
+export function speakFish(
+  text: string,
+  onFail?: (speech: string) => void,
+  onDone?: () => void
+): boolean {
   if (!fishReady) return false;
   const cfg = config();
   const speech = spokenText(text, cfg.summary);
@@ -288,6 +292,14 @@ export function speakFish(text: string, onFail?: (speech: string) => void): bool
           return;
         }
         // uma frase falhou: tenta a próxima
+      }
+    }
+    if (generation === mine && !ac.signal.aborted) {
+      controller = null;
+      try {
+        onDone?.();
+      } catch {
+        // a próxima fala não pode quebrar a fila
       }
     }
   })();

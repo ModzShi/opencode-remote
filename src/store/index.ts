@@ -239,7 +239,12 @@ export const useAppStore = create<AppState>()(
             .join('');
 
           const next = [...list];
-          next[index] = { ...message, parts, content, streaming: true };
+          next[index] = {
+            ...message,
+            parts,
+            content,
+            streaming: message.interrupted ? false : true,
+          };
           return { messages: { ...state.messages, [sessionId]: next } };
         }),
 

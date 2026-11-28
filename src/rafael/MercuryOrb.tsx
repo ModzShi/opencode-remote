@@ -12,6 +12,8 @@ const ENERGY: Record<OrbState, number> = {
   connecting: 0.42,
   listening: 0.9,
   thinking: 0.5,
+  analyzing: 0.74,
+  working: 0.96,
   speaking: 0.72,
   error: 0.8,
   disabled: 0.06,

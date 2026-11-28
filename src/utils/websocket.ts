@@ -374,6 +374,10 @@ class OpenCodeSSE {
         }
         break;
 
+      case 'session.execution.interrupted':
+        if (sessionId) this.markSessionInterrupted(sessionId);
+        break;
+
       case 'session.execution.succeeded':
         if (sessionId) {
           store.updateSession(sessionId, { status: 'idle', lastActivity: created });
@@ -838,6 +842,41 @@ class OpenCodeSSE {
 
     messages.sort((a, b) => a.timestamp - b.timestamp);
     useAppStore.getState().setMessages(sessionId, messages);
+  }
+
+  /**
+   * Interrompe a tarefa em execução no PC. Devolve null quando o servidor
+   * não respondeu e false quando não havia nada rodando.
+   */
+  async interruptSession(sessionId: string): Promise<boolean | null> {
+    if (!sessionId) return null;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    const payload = await this.request(`/api/session/${sessionId}/interrupt`, {
+      method: 'POST',
+      signal: controller.signal,
+    }).finally(() => clearTimeout(timer));
+    if (payload === null) return null;
+    if (payload.interrupted === true) {
+      this.markSessionInterrupted(sessionId);
+      return true;
+    }
+    return false;
+  }
+
+  /** Para o agente e fecha o streaming local sem esperar o próximo evento. */
+  private markSessionInterrupted(sessionId: string) {
+    const store = useAppStore.getState();
+    store.updateSession(sessionId, { status: 'idle', lastActivity: Date.now() });
+    const permission = store.pendingPermission;
+    if (permission && (!permission.sessionID || permission.sessionID === sessionId)) {
+      store.setPendingPermission(null);
+    }
+    for (const message of store.messages[sessionId] ?? []) {
+      if (message.streaming) {
+        store.patchMessage(sessionId, message.id, () => ({ streaming: false, interrupted: true }));
+      }
+    }
   }
 
   /**
