@@ -9,21 +9,24 @@
       "ios": {
         "resourceClass": "m1-medium",
         "simulator": false
-      }
+      },
+      "channel": "development"
     },
     "preview": {
       "distribution": "internal",
       "ios": {
         "resourceClass": "m1-medium",
         "buildConfiguration": "Release"
-      }
+      },
+      "channel": "preview"
     },
     "production": {
       "distribution": "store",
       "ios": {
         "resourceClass": "m1-medium",
         "buildConfiguration": "Release"
-      }
+      },
+      "channel": "production"
     }
   },
   "submit": {

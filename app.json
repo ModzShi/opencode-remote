@@ -18,8 +18,8 @@
         ],
         "ITSAppUsesNonExemptEncryption": false,
         "NSCameraUsageDescription": "OpenCode Remote usa a câmera para escanear o QR Code de pareamento do OpenCode",
-        "NSMicrophoneUsageDescription": "OpenCode Remote usa o microfone para o Rafael ouvir sua voz",
-        "NSSpeechRecognitionUsageDescription": "OpenCode Remote transcreve sua fala para o Rafael responder",
+        "NSMicrophoneUsageDescription": "O Rafael usa o microfone para ouvir você.",
+        "NSSpeechRecognitionUsageDescription": "O Rafael transcreve sua fala para responder.",
         "NSPhotoLibraryUsageDescription": "OpenCode Remote acessa suas fotos para enviar imagens no chat"
       }
     },
@@ -72,16 +72,23 @@
       "policy": "appVersion"
     },
     "updates": {
-      "url": "https://modzshi.github.io/opencode-remote/updates/manifest.json",
+      "url": "https://u.expo.dev/cdadc136-7520-49e9-ac9c-118399b0249d",
       "enabled": true,
       "checkAutomatically": "NEVER",
-      "fallbackToCacheTimeout": 0
+      "fallbackToCacheTimeout": 0,
+      "requestHeaders": {
+        "expo-channel-name": "production"
+      }
     },
     "scheme": "opencode-remote",
     "extra": {
       "router": {
         "origin": false
+      },
+      "eas": {
+        "projectId": "cdadc136-7520-49e9-ac9c-118399b0249d"
       }
-    }
+    },
+    "owner": "nazax44"
   }
 }
