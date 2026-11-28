@@ -115,6 +115,8 @@ export function TerminalScreen() {
   const listRef = useRef<FlatList<OpenCodeMessage>>(null);
   const follow = useRef(true);
   const scrollFrame = useRef<number | null>(null);
+  const dragStart = useRef<number | null>(null);
+  const lastOffset = useRef(0);
   const streamingRef = useRef(false);
   const [atBottom, setAtBottom] = useState(true);
   // O contrato de execução vai na primeira mensagem de cada sessão. Repetir
@@ -313,6 +315,8 @@ export function TerminalScreen() {
   // Ao abrir outra conversa, volta a acompanhar o fim sem animação brusca.
   useEffect(() => {
     follow.current = true;
+    dragStart.current = null;
+    lastOffset.current = 0;
     const timer = setTimeout(() => {
       setAtBottom(true);
       if (follow.current) listRef.current?.scrollToEnd({ animated: false });
@@ -365,14 +369,21 @@ export function TerminalScreen() {
   const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
     const distance = contentSize.height - contentOffset.y - layoutMeasurement.height;
-    const next = distance < 96;
+    // Só deixa de seguir quando o dedo realmente subiu. Um toque parado no
+    // fim não pode desligar a rolagem automática do streaming.
+    const draggedUp = dragStart.current !== null && contentOffset.y < dragStart.current - 4;
+    const next = distance < 96 && !draggedUp;
+    lastOffset.current = contentOffset.y;
     follow.current = next;
     setAtBottom((current) => (current === next ? current : next));
   }, []);
 
   const handleScrollBeginDrag = useCallback(() => {
-    follow.current = false;
-    setAtBottom(false);
+    dragStart.current = lastOffset.current;
+  }, []);
+
+  const handleScrollEndDrag = useCallback(() => {
+    dragStart.current = null;
   }, []);
 
   const handleContentSizeChange = useCallback(() => {
@@ -624,6 +635,7 @@ export function TerminalScreen() {
             renderItem={renderItem}
             onScroll={handleScroll}
             onScrollBeginDrag={handleScrollBeginDrag}
+            onScrollEndDrag={handleScrollEndDrag}
             scrollEventThrottle={32}
             onContentSizeChange={handleContentSizeChange}
             contentContainerStyle={[
