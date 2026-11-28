@@ -2,17 +2,19 @@ import React from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '@/hooks/useTheme';
 import { fonts, radius, space } from '@/theme';
+import { CopyButton } from './CopyButton';
+import { normalizeUrl, openExternalUrl } from '@/utils/links';
 
 type Block =
   | { kind: 'code'; lang: string; code: string }
   | { kind: 'p'; text: string }
   | { kind: 'h'; level: number; text: string }
-  | { kind: 'li'; marker: string; text: string }
+  | { kind: 'list'; ordered: boolean; items: { marker: string; text: string }[] }
   | { kind: 'quote'; text: string }
   | { kind: 'table'; header: string[]; rows: string[][] }
   | { kind: 'hr' };
 
-const INLINE = /(\*\*[^*]+\*\*|__[^_]+__|`[^`]+`|\*[^*\n]+\*|_[^_\n]+_|~~[^~]+~~|\[[^\]]+\]\([^)]+\))/g;
+const INLINE = /(\*\*[^*]+\*\*|__[^_]+__|`[^`]+`|\*[^*\n]+\*|_[^_\n]+_|~~[^~]+~~|\[[^\]]+\]\([^)]+\)|(?:https?:\/\/|www\.)[^\s<>"']+)/gi;
 
 function splitCells(line: string): string[] {
   return line
@@ -126,14 +128,18 @@ function parseBlocks(source: string): Block[] {
     if (item) {
       flush();
       const task = /^\[([ xX])\]\s*(.*)$/.exec(item[2]);
-      if (task) {
-        blocks.push({ kind: 'li', marker: task[1].toLowerCase() === 'x' ? '✓' : '☐', text: task[2] });
+      const ordered = /\d/.test(item[1]);
+      const entry = task
+        ? { marker: task[1].toLowerCase() === 'x' ? '✓' : '☐', text: task[2] }
+        : {
+            marker: ordered ? item[1].replace(/[.)]$/, '') : '•',
+            text: item[2],
+          };
+      const last = blocks[blocks.length - 1];
+      if (last?.kind === 'list' && last.ordered === ordered) {
+        last.items.push(entry);
       } else {
-        blocks.push({
-          kind: 'li',
-          marker: /\d/.test(item[1]) ? item[1].replace(/[.)]$/, '') : '•',
-          text: item[2],
-        });
+        blocks.push({ kind: 'list', ordered, items: [entry] });
       }
       continue;
     }
@@ -172,7 +178,15 @@ export const Markdown = React.memo(function Markdown({ text, fontSize = 15.5, co
 
       if (token.startsWith('`')) {
         nodes.push(
-          <Text key={key} style={{ fontFamily: fonts.mono, fontSize: fontSize - 1.5, color: colors.primary }}>
+          <Text
+            key={key}
+            style={{
+              fontFamily: fonts.mono,
+              fontSize: fontSize - 1.5,
+              color: colors.primary,
+              backgroundColor: colors.muted,
+            }}
+          >
             {token.slice(1, -1)}
           </Text>
         );
@@ -190,9 +204,29 @@ export const Markdown = React.memo(function Markdown({ text, fontSize = 15.5, co
         );
       } else if (token.startsWith('[')) {
         const link = /\[([^\]]+)\]\(([^)]+)\)/.exec(token);
+        const href = link ? normalizeUrl(link[2]) : null;
         nodes.push(
-          <Text key={key} style={{ color: colors.primary, textDecorationLine: 'underline' }}>
+          <Text
+            key={key}
+            suppressHighlighting
+            accessibilityRole={href ? 'link' : undefined}
+            onPress={href ? () => openExternalUrl(href) : undefined}
+            style={{ color: colors.primary, textDecorationLine: 'underline' }}
+          >
             {link ? link[1] : token}
+          </Text>
+        );
+      } else if (/^(https?:\/\/|www\.)/i.test(token)) {
+        const href = normalizeUrl(token);
+        nodes.push(
+          <Text
+            key={key}
+            suppressHighlighting
+            accessibilityRole={href ? 'link' : undefined}
+            onPress={href ? () => openExternalUrl(href) : undefined}
+            style={{ color: colors.primary, textDecorationLine: 'underline' }}
+          >
+            {token.replace(/[.,;:!?…]+$/, '')}
           </Text>
         );
       } else {
@@ -223,9 +257,12 @@ export const Markdown = React.memo(function Markdown({ text, fontSize = 15.5, co
                 { backgroundColor: colors.codeBackground, borderColor: colors.codeBorder },
               ]}
             >
-              {block.lang ? (
-                <Text style={[styles.codeLang, { color: colors.mutedForeground }]}>{block.lang}</Text>
-              ) : null}
+              <View style={styles.codeHeader}>
+                <Text style={[styles.codeLang, { color: colors.mutedForeground }]}>
+                  {block.lang || 'código'}
+                </Text>
+                <CopyButton compact value={block.code} label="Copiar código" />
+              </View>
               <ScrollView horizontal showsHorizontalScrollIndicator={false}>
                 <Text
                   selectable
@@ -289,15 +326,19 @@ export const Markdown = React.memo(function Markdown({ text, fontSize = 15.5, co
           );
         }
 
-        if (block.kind === 'li') {
+        if (block.kind === 'list') {
           return (
-            <View key={key} style={styles.liRow}>
-              <Text style={[styles.liMarker, { color: colors.mutedForeground, fontSize }]}>
-                {block.marker}
-              </Text>
-              <Text selectable style={{ flex: 1, color: baseColor, fontSize, lineHeight }}>
-                {renderInline(block.text, key)}
-              </Text>
+            <View key={key} style={styles.listBlock}>
+              {block.items.map((item, itemIndex) => (
+                <View key={`${key}-${itemIndex}`} style={styles.liRow}>
+                  <Text style={[styles.liMarker, { color: colors.mutedForeground, fontSize }]}>
+                    {item.marker}
+                  </Text>
+                  <Text selectable style={{ flex: 1, color: baseColor, fontSize, lineHeight }}>
+                    {renderInline(item.text, `${key}-${itemIndex}`)}
+                  </Text>
+                </View>
+              ))}
             </View>
           );
         }
@@ -339,7 +380,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     gap: 6,
   },
+  codeHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 20,
+    gap: 12,
+  },
   codeLang: {
+    flex: 1,
     fontSize: 10,
     fontWeight: '700',
     letterSpacing: 0.8,
@@ -357,6 +406,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   quote: { borderLeftWidth: 2, paddingLeft: space.md },
+  listBlock: { gap: 5 },
   liRow: { flexDirection: 'row', gap: 8 },
-  liMarker: { minWidth: 14, fontWeight: '600' },
+  liMarker: { minWidth: 18, fontWeight: '600' },
 });

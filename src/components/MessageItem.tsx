@@ -8,6 +8,7 @@ import { fonts, radius, space } from '@/theme';
 import { MessagePart, OpenCodeMessage, ToolPart } from '@/types';
 import { formatCount, truncate } from '@/utils/format';
 import { Markdown } from './Markdown';
+import { CopyButton } from './CopyButton';
 import { stripPersona } from '@/rafael/persona';
 import { cleanText } from '@/utils/text';
 
@@ -234,8 +235,13 @@ export const MessageItem = React.memo(function MessageItem({
 
           {message.streaming && text ? <Caret /> : null}
 
-          {meta && !message.streaming ? (
-            <Text style={[styles.meta, { color: colors.mutedForeground }]}>{meta}</Text>
+          {!message.streaming && (text || meta) ? (
+            <View style={styles.footer}>
+              {text ? <CopyButton value={text} /> : null}
+              {meta ? (
+                <Text style={[styles.meta, { color: colors.mutedForeground }]}>{meta}</Text>
+              ) : null}
+            </View>
           ) : null}
         </View>
       </View>
@@ -302,5 +308,12 @@ const styles = StyleSheet.create({
     padding: 10,
     marginTop: 10,
   },
-  meta: { fontSize: 10.5, marginTop: 8, letterSpacing: 0.2 },
+  footer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 10,
+    marginTop: 8,
+  },
+  meta: { fontSize: 10.5, letterSpacing: 0.2 },
 });

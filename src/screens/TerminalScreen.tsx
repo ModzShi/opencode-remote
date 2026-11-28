@@ -3,6 +3,7 @@ import {
   Alert,
   Animated,
   FlatList,
+  Keyboard,
   KeyboardAvoidingView,
   Linking,
   NativeScrollEvent,
@@ -19,7 +20,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, RadialGradient, Rect, Stop } from 'react-native-svg';
-import { ChevronDown, Cpu, Download, Plus, QrCode, RefreshCw, Sparkles } from 'lucide-react-native';
+import { ArrowDown, ChevronDown, Cpu, Download, Plus, QrCode, RefreshCw, Sparkles } from 'lucide-react-native';
 import { useTheme } from '@/hooks/useTheme';
 import { useAppStore } from '@/store';
 import { websocket } from '@/utils/websocket';
@@ -113,7 +114,9 @@ export function TerminalScreen() {
 
   const listRef = useRef<FlatList<OpenCodeMessage>>(null);
   const follow = useRef(true);
+  const scrollFrame = useRef<number | null>(null);
   const streamingRef = useRef(false);
+  const [atBottom, setAtBottom] = useState(true);
   // O contrato de execução vai na primeira mensagem de cada sessão. Repetir
   // em todas gastaria contexto sem melhorar o comportamento.
   const briefed = useRef<Set<string>>(new Set());
@@ -303,6 +306,28 @@ export function TerminalScreen() {
     setAttachments((current) => current.filter((item) => item.id !== id));
   }, []);
 
+  useEffect(() => () => {
+    if (scrollFrame.current !== null) cancelAnimationFrame(scrollFrame.current);
+  }, []);
+
+  // Ao abrir outra conversa, volta a acompanhar o fim sem animação brusca.
+  useEffect(() => {
+    follow.current = true;
+    const timer = setTimeout(() => {
+      setAtBottom(true);
+      if (follow.current) listRef.current?.scrollToEnd({ animated: false });
+    }, 90);
+    return () => clearTimeout(timer);
+  }, [activeSessionId]);
+
+  // O teclado muda a altura útil da lista; sem isso o fim fica escondido.
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', () => {
+      if (follow.current) listRef.current?.scrollToEnd({ animated: true });
+    });
+    return () => show.remove();
+  }, []);
+
   const lastMessage = messages[messages.length - 1];
 
   useEffect(() => {
@@ -339,11 +364,31 @@ export function TerminalScreen() {
 
   const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
-    follow.current = contentSize.height - contentOffset.y - layoutMeasurement.height < 140;
+    const distance = contentSize.height - contentOffset.y - layoutMeasurement.height;
+    const next = distance < 96;
+    follow.current = next;
+    setAtBottom((current) => (current === next ? current : next));
+  }, []);
+
+  const handleScrollBeginDrag = useCallback(() => {
+    follow.current = false;
+    setAtBottom(false);
   }, []);
 
   const handleContentSizeChange = useCallback(() => {
-    if (follow.current) listRef.current?.scrollToEnd({ animated: true });
+    if (!follow.current || scrollFrame.current !== null) return;
+    scrollFrame.current = requestAnimationFrame(() => {
+      scrollFrame.current = null;
+      if (!follow.current) return;
+      listRef.current?.scrollToEnd({ animated: !streamingRef.current });
+    });
+  }, []);
+
+  const jumpToBottom = useCallback(() => {
+    follow.current = true;
+    setAtBottom(true);
+    haptic('light');
+    listRef.current?.scrollToEnd({ animated: true });
   }, []);
 
   const handleSend = useCallback(async () => {
@@ -364,6 +409,7 @@ export function TerminalScreen() {
     setAttachments([]);
     haptic('tap');
     follow.current = true;
+    setAtBottom(true);
 
     let files: PromptFile[] = [];
     if (pending.length > 0) {
@@ -570,57 +616,78 @@ export function TerminalScreen() {
           </View>
         ) : null}
 
-        <FlatList
-          ref={listRef}
-          data={messages}
-          keyExtractor={(item) => item.id}
-          renderItem={renderItem}
-          onScroll={handleScroll}
-          scrollEventThrottle={64}
-          onContentSizeChange={handleContentSizeChange}
-          contentContainerStyle={[
-            styles.list,
-            messages.length === 0 && styles.listEmpty,
-          ]}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={handleRefresh}
-              tintColor={colors.mutedForeground}
-            />
-          }
-          ListEmptyComponent={
-            <View style={styles.emptyState}>
-              <Text style={[styles.emptyTitle, { color: colors.foreground }]}>Pronto para começar</Text>
-              <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>
-                As respostas aparecem aqui em tempo real, com código, raciocínio e ferramentas.
-              </Text>
-              <View style={styles.chips}>
-                {SUGGESTIONS.map((suggestion) => (
-                  <Pressable
-                    key={suggestion}
-                    onPress={() => {
-                      setDraft(suggestion);
-                      haptic('light');
-                    }}
-                    style={({ pressed }) => [
-                      styles.chip,
-                      {
-                        backgroundColor: colors.surfaceElevated,
-                        borderColor: colors.border,
-                        opacity: pressed ? 0.7 : 1,
-                      },
-                    ]}
-                  >
-                    <Text style={{ color: colors.foreground, fontSize: 12.5, fontWeight: '500' }}>
-                      {suggestion}
-                    </Text>
-                  </Pressable>
-                ))}
+        <View style={styles.listWrap}>
+          <FlatList
+            ref={listRef}
+            data={messages}
+            keyExtractor={(item) => item.id}
+            renderItem={renderItem}
+            onScroll={handleScroll}
+            onScrollBeginDrag={handleScrollBeginDrag}
+            scrollEventThrottle={32}
+            onContentSizeChange={handleContentSizeChange}
+            contentContainerStyle={[
+              styles.list,
+              messages.length === 0 && styles.listEmpty,
+            ]}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={handleRefresh}
+                tintColor={colors.mutedForeground}
+              />
+            }
+            ListEmptyComponent={
+              <View style={styles.emptyState}>
+                <Text style={[styles.emptyTitle, { color: colors.foreground }]}>Pronto para começar</Text>
+                <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>
+                  As respostas aparecem aqui em tempo real, com código, raciocínio e ferramentas.
+                </Text>
+                <View style={styles.chips}>
+                  {SUGGESTIONS.map((suggestion) => (
+                    <Pressable
+                      key={suggestion}
+                      onPress={() => {
+                        setDraft(suggestion);
+                        haptic('light');
+                      }}
+                      style={({ pressed }) => [
+                        styles.chip,
+                        {
+                          backgroundColor: colors.surfaceElevated,
+                          borderColor: colors.border,
+                          opacity: pressed ? 0.7 : 1,
+                        },
+                      ]}
+                    >
+                      <Text style={{ color: colors.foreground, fontSize: 12.5, fontWeight: '500' }}>
+                        {suggestion}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
               </View>
-            </View>
-          }
-        />
+            }
+            />
+
+          {!atBottom && messages.length > 0 ? (
+            <Pressable
+              onPress={jumpToBottom}
+              accessibilityRole="button"
+              accessibilityLabel="Ir para o final da conversa"
+              style={({ pressed }) => [
+                styles.jumpButton,
+                {
+                  backgroundColor: colors.surfaceElevated,
+                  borderColor: colors.border,
+                  opacity: pressed ? 0.7 : 1,
+                },
+              ]}
+            >
+              <ArrowDown size={18} color={colors.foreground} strokeWidth={2.3} />
+            </Pressable>
+          ) : null}
+        </View>
 
         {connectionError && connectionStatus !== 'connected' ? (
           <Pressable
@@ -756,7 +823,24 @@ const styles = StyleSheet.create({
   title: { fontSize: 16, fontWeight: '700', letterSpacing: -0.2, maxWidth: '88%' },
   subtitle: { fontSize: 11.5, letterSpacing: 0.1 },
   iconButton: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
+  listWrap: { flex: 1 },
   list: { paddingTop: 10, paddingBottom: 18 },
+  jumpButton: {
+    position: 'absolute',
+    right: 18,
+    bottom: 14,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: StyleSheet.hairlineWidth,
+    shadowColor: '#000',
+    shadowOpacity: 0.18,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 5,
+  },
   listEmpty: { flexGrow: 1, justifyContent: 'center' },
   emptyState: { paddingHorizontal: 32, alignItems: 'center', gap: 10 },
   emptyTitle: { fontSize: 19, fontWeight: '700', letterSpacing: -0.3 },
