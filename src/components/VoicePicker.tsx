@@ -66,7 +66,8 @@ export function VoicePicker({ visible, selectedId, onSelect, onClose }: VoicePic
             setPreviewing(null);
           }
         },
-        id
+        id,
+        true
       );
       if (!started) {
         previewingRef.current = null;

@@ -242,12 +242,14 @@ export function speakFish(
   text: string,
   onFail?: (speech: string) => void,
   onDone?: () => void,
-  voiceOverride?: string
+  voiceOverride?: string,
+  force = false
 ): boolean {
   if (!fishReady) return false;
   const cfg = config();
   if (voiceOverride) cfg.voice = voiceOverride;
-  const speech = spokenText(text, cfg.summary);
+  // A prévia da voz é uma ação explícita: toca mesmo com o resumo desligado.
+  const speech = force ? text.trim() : spokenText(text, cfg.summary);
   if (!speech) return false;
 
   const rawParts = chunk(speech);
