@@ -148,7 +148,7 @@ function applyToolEvent(
       : next.findIndex(
           (part) =>
             part.type === 'tool' &&
-            !callId &&
+            (!part.id || !callId) &&
             rawName &&
             part.name === String(rawName) &&
             (part.status === 'running' || part.status === 'streaming')
