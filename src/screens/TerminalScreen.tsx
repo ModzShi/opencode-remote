@@ -95,6 +95,8 @@ export function TerminalScreen() {
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [attaching, setAttaching] = useState(false);
   const [interrupting, setInterrupting] = useState(false);
+  const pendingInput = useAppStore((state) => state.pendingInput);
+  const setPendingInput = useAppStore((state) => state.setPendingInput);
   const pendingPermission = useAppStore((state) => state.pendingPermission);
   const setSettings = useAppStore((state) => state.setSettings);
 
@@ -181,6 +183,15 @@ export function TerminalScreen() {
         setModelsLoading(false);
       });
   }, []);
+
+  useEffect(() => {
+    if (!pendingInput) return;
+    const timer = setTimeout(() => {
+      setDraft(pendingInput);
+      setPendingInput('');
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [pendingInput, setPendingInput]);
 
   const applyModel = useCallback(
     async (option: ModelOption | null) => {

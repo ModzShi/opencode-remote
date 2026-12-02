@@ -55,6 +55,7 @@ export interface SkillInfo {
 export interface PluginInfo {
   id?: string;
   source: string;
+  description?: string;
   features: string[];
   state: string;
 }
@@ -92,22 +93,42 @@ export interface OpenCodeSession {
 export interface ReasoningPart {
   type: 'reasoning';
   text: string;
+  ordinal?: number;
 }
 
 export interface TextPart {
   type: 'text';
   text: string;
+  ordinal?: number;
 }
 
+/** Estado de uma chamada de ferramenta, incluindo o que o OpenCode devolveu. */
 export interface ToolPart {
   type: 'tool';
+  /** ID da chamada no OpenCode; evita juntar duas execuções da mesma ferramenta. */
+  id?: string;
   name: string;
-  status: 'running' | 'done' | 'error';
+  title?: string;
+  status: 'streaming' | 'running' | 'done' | 'error';
   input?: string;
   output?: string;
+  metadata?: Record<string, unknown>;
+  error?: string;
+  startedAt?: number;
+  endedAt?: number;
+  ordinal?: number;
 }
 
-export type MessagePart = TextPart | ReasoningPart | ToolPart;
+/** Skill carregada explicitamente pelo agente durante a resposta. */
+export interface SkillPart {
+  type: 'skill';
+  id?: string;
+  name: string;
+  text: string;
+  ordinal?: number;
+}
+
+export type MessagePart = TextPart | ReasoningPart | ToolPart | SkillPart;
 
 export interface OpenCodeMessage {
   id: string;

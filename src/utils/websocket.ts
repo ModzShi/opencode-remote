@@ -12,6 +12,7 @@ import {
   PluginInfo,
   PromptFile,
   SkillInfo,
+  ToolPart,
 } from '@/types';
 import { notifyTask, primeNotifications } from '@/utils/notifications';
 import {
@@ -26,6 +27,7 @@ import {
 import { basicAuthHeader } from './base64';
 import { buildSseEndpoint, exchangePairingCode } from './pairing';
 import { stripPersona } from '@/rafael/persona';
+import { prettyValue, toolContentText, truncate } from '@/utils/format';
 
 type MessageHandler = (message: any) => void;
 
@@ -114,6 +116,104 @@ function getAuthInfo(pairingData: PairingData): { baseUrl: string; authToken: st
   return { baseUrl, authToken: basicAuthHeader(token) };
 }
 
+function toolErrorText(value: unknown): string {
+  if (!value) return '';
+  if (typeof value === 'string') return value;
+  if (typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    if (typeof record.message === 'string') return record.message;
+    const response = record.response as Record<string, unknown> | undefined;
+    if (response && typeof response.body === 'string') return response.body;
+  }
+  return prettyValue(value);
+}
+
+/** Atualiza uma chamada pelo ID, preservando nome, ordem e metadados. */
+function applyToolEvent(
+  parts: MessagePart[],
+  eventType: string,
+  data: Record<string, any>,
+  now: number
+): MessagePart[] {
+  const next = [...parts];
+  const callId = String(data.id ?? data.callID ?? data.toolCallID ?? '');
+  const rawName = data.name ?? data.tool ?? data.toolName;
+  const index = next.findIndex(
+    (part) => part.type === 'tool' && callId && part.id === callId
+  );
+  const existing = index >= 0 ? (next[index] as ToolPart) : undefined;
+  const legacyIndex =
+    index >= 0
+      ? index
+      : next.findIndex(
+          (part) =>
+            part.type === 'tool' &&
+            !callId &&
+            rawName &&
+            part.name === String(rawName) &&
+            (part.status === 'running' || part.status === 'streaming')
+        );
+  const current = legacyIndex >= 0 ? (next[legacyIndex] as ToolPart) : existing;
+
+  const failed = eventType.endsWith('failed');
+  const inputEnded = eventType.endsWith('input.ended');
+  const finished =
+    failed ||
+    eventType.endsWith('succeeded') ||
+    eventType.endsWith('success') ||
+    (eventType.endsWith('ended') && !inputEnded);
+  const preparing =
+    eventType.endsWith('input.started') || eventType.endsWith('input.delta');
+  const status: ToolPart['status'] = failed
+    ? 'error'
+    : finished
+      ? 'done'
+      : preparing
+        ? 'streaming'
+        : 'running';
+
+  let input = current?.input;
+  if (typeof data.delta === 'string' && eventType.endsWith('input.delta')) {
+    input = (input ?? '') + data.delta;
+  }
+  if (typeof data.text === 'string' && eventType.endsWith('input.ended')) {
+    input = data.text;
+  }
+  if (data.input !== undefined) input = prettyValue(data.input);
+
+  const outputValue = data.content ?? data.output ?? data.result;
+  const output =
+    outputValue !== undefined && !eventType.endsWith('input.started')
+      ? toolContentText(outputValue)
+      : current?.output;
+
+  const metadata =
+    data.metadata && typeof data.metadata === 'object'
+      ? (data.metadata as Record<string, unknown>)
+      : current?.metadata;
+  const titleValue = data.title ?? metadata?.title;
+  const name = prettyValue(rawName ?? current?.name ?? 'ferramenta');
+  const error = failed ? toolErrorText(data.error).slice(0, 12000) : current?.error;
+
+  const nextPart: ToolPart = {
+    type: 'tool',
+    id: callId || current?.id,
+    name,
+    title: typeof titleValue === 'string' ? titleValue : current?.title,
+    status,
+    input: input?.slice(0, 16000),
+    output: output?.slice(0, 24000),
+    metadata,
+    error: error || undefined,
+    startedAt: current?.startedAt ?? now,
+    endedAt: status === 'done' || status === 'error' ? now : current?.endedAt,
+  };
+
+  if (legacyIndex === -1) next.push(nextPart);
+  else next[legacyIndex] = { ...next[legacyIndex], ...nextPart };
+  return next;
+}
+
 class OpenCodeSSE {
   private xhr: XMLHttpRequest | null = null;
   private reconnectAttempts = 0;
@@ -122,7 +222,7 @@ class OpenCodeSSE {
   private pairedSession: PairingData | null = null;
   private buffer = '';
   private generation = 0;
-  private pending = new Map<string, { sessionId: string; messageId: string; kind: 'text' | 'reasoning'; text: string }>();
+  private pending = new Map<string, { sessionId: string; messageId: string; kind: 'text' | 'reasoning'; text: string; ordinal?: number }>();
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private statusByPath = new Map<string, number>();
 
@@ -419,12 +519,12 @@ class OpenCodeSSE {
           sessionID: String(request?.sessionID ?? data?.sessionID ?? sessionId ?? ''),
           action: String(request?.action ?? data?.action ?? data?.title ?? 'usar uma ferramenta'),
           resources: Array.isArray(request?.resources)
-            ? request.resources.map((item: any) => String(item))
+            ? request.resources.map((item: any) => prettyValue(item))
             : Array.isArray(data?.resources)
-              ? data.resources.map((item: any) => String(item))
+              ? data.resources.map((item: any) => prettyValue(item))
               : [],
           message: request?.message ?? data?.message,
-          save: Array.isArray(request?.save) ? request.save.map((item: any) => String(item)) : undefined,
+          save: Array.isArray(request?.save) ? request.save.map((item: any) => prettyValue(item)) : undefined,
         });
         void notifyTask(
           `ask:${id}`,
@@ -471,7 +571,13 @@ class OpenCodeSSE {
       case 'session.text.delta':
         if (sessionId && data.assistantMessageID && typeof data.delta === 'string') {
           this.ensureAssistant(sessionId, data.assistantMessageID, created);
-          this.queueDelta(sessionId, data.assistantMessageID, 'text', data.delta);
+          this.queueDelta(
+            sessionId,
+            data.assistantMessageID,
+            'text',
+            data.delta,
+            typeof data.ordinal === 'number' ? data.ordinal : undefined
+          );
           pushEnergy(data.delta.length);
         }
         break;
@@ -480,14 +586,28 @@ class OpenCodeSSE {
         if (sessionId && data.assistantMessageID) {
           this.flushPending();
           const finalText = typeof data.text === 'string' ? data.text : null;
+          const ordinal = typeof data.ordinal === 'number' ? data.ordinal : undefined;
           store.patchMessage(sessionId, data.assistantMessageID, (current) => {
             if (finalText === null) return { streaming: false };
-            const others = (current.parts ?? []).filter((part) => part.type !== 'text');
-            return {
-              streaming: false,
-              content: finalText,
-              parts: [...others, { type: 'text', text: finalText }],
-            };
+            const parts = [...(current.parts ?? [])];
+            let index = -1;
+            if (ordinal !== undefined) {
+              index = parts.findIndex((part) => part.type === 'text' && part.ordinal === ordinal);
+            } else {
+              for (let i = parts.length - 1; i >= 0; i -= 1) {
+                if (parts[i].type === 'text') {
+                  index = i;
+                  break;
+                }
+              }
+            }
+            if (index === -1) parts.push({ type: 'text', text: finalText, ordinal });
+            else parts[index] = { ...parts[index], text: finalText, ordinal } as MessagePart;
+            const content = parts
+              .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
+              .map((part) => part.text)
+              .join('\n\n');
+            return { content, parts };
           });
         }
         break;
@@ -495,7 +615,13 @@ class OpenCodeSSE {
       case 'session.reasoning.delta':
         if (sessionId && data.assistantMessageID && typeof data.delta === 'string') {
           this.ensureAssistant(sessionId, data.assistantMessageID, created);
-          this.queueDelta(sessionId, data.assistantMessageID, 'reasoning', data.delta);
+          this.queueDelta(
+            sessionId,
+            data.assistantMessageID,
+            'reasoning',
+            data.delta,
+            typeof data.ordinal === 'number' ? data.ordinal : undefined
+          );
           pushEnergy(data.delta.length * 0.35);
         }
         break;
@@ -503,12 +629,23 @@ class OpenCodeSSE {
       case 'session.reasoning.ended':
         if (sessionId && data.assistantMessageID && typeof data.text === 'string') {
           this.flushPending();
+          const ordinal = typeof data.ordinal === 'number' ? data.ordinal : undefined;
           store.patchMessage(sessionId, data.assistantMessageID, (current) => {
             const parts = [...(current.parts ?? [])];
-            const index = parts.findIndex((part) => part.type === 'reasoning');
-            const reasoning = { type: 'reasoning' as const, text: data.text as string };
-            if (index === -1) parts.unshift(reasoning);
-            else parts[index] = reasoning;
+            let index = -1;
+            if (ordinal !== undefined) {
+              index = parts.findIndex((part) => part.type === 'reasoning' && part.ordinal === ordinal);
+            } else {
+              for (let i = parts.length - 1; i >= 0; i -= 1) {
+                if (parts[i].type === 'reasoning') {
+                  index = i;
+                  break;
+                }
+              }
+            }
+            const reasoning = { type: 'reasoning' as const, text: data.text as string, ordinal };
+            if (index === -1) parts.push(reasoning);
+            else parts[index] = { ...parts[index], ...reasoning };
             return { parts };
           });
         }
@@ -520,14 +657,19 @@ class OpenCodeSSE {
         }
         break;
 
+      case 'session.tool.input.started':
+      case 'session.tool.input.delta':
+      case 'session.tool.input.ended':
+      case 'session.tool.called':
+      case 'session.tool.progress':
+      case 'session.tool.success':
+      case 'session.tool.failed':
       case 'session.tool.started':
       case 'session.tool.updated':
       case 'session.tool.ended':
-      case 'session.tool.succeeded':
-      case 'session.tool.failed': {
+      case 'session.tool.succeeded': {
         if (!sessionId) break;
         const messageId = data.assistantMessageID;
-        const tool = data.tool ?? data.name ?? 'tool';
         if (!messageId) {
           store.addTerminalOutput({
             type: 'stdout',
@@ -536,27 +678,28 @@ class OpenCodeSSE {
           });
           break;
         }
-        const status: 'running' | 'done' | 'error' =
-          message?.type === 'session.tool.failed'
-            ? 'error'
-            : message?.type === 'session.tool.ended' || message?.type === 'session.tool.succeeded'
-              ? 'done'
-              : 'running';
+        this.ensureAssistant(sessionId, messageId, created);
+        store.patchMessage(sessionId, messageId, (current) => ({
+          parts: applyToolEvent(current.parts ?? [], message?.type ?? '', data, created),
+        }));
+        break;
+      }
+
+      case 'session.skill.activated': {
+        if (!sessionId) break;
+        const messageId = data.assistantMessageID;
+        if (!messageId) break;
+        const name = prettyValue(data.name ?? data.skill ?? 'skill');
         this.ensureAssistant(sessionId, messageId, created);
         store.patchMessage(sessionId, messageId, (current) => {
           const parts = [...(current.parts ?? [])];
-          const index = parts.findIndex((part) => part.type === 'tool' && part.name === tool);
-          const part = {
-            type: 'tool' as const,
-            name: String(tool),
-            status,
-            input: data.input ? JSON.stringify(data.input).slice(0, 2000) : undefined,
-            output: data.output ?? data.result
-              ? String(typeof (data.output ?? data.result) === 'string' ? data.output ?? data.result : JSON.stringify(data.output ?? data.result)).slice(0, 4000)
-              : undefined,
-          };
-          if (index === -1) parts.push(part);
-          else parts[index] = { ...parts[index], ...part };
+          if (parts.some((part) => part.type === 'skill' && part.name === name)) return {};
+          parts.push({
+            type: 'skill',
+            id: data.skill ? String(data.skill) : undefined,
+            name,
+            text: toolContentText(data.text ?? ''),
+          });
           return { parts };
         });
         break;
@@ -598,12 +741,13 @@ class OpenCodeSSE {
     sessionId: string,
     messageId: string,
     kind: 'text' | 'reasoning',
-    delta: string
+    delta: string,
+    ordinal?: number
   ) {
-    const key = `${sessionId}|${messageId}|${kind}`;
+    const key = `${sessionId}|${messageId}|${kind}|${ordinal ?? ''}`;
     const pending = this.pending.get(key);
     if (pending) pending.text += delta;
-    else this.pending.set(key, { sessionId, messageId, kind, text: delta });
+    else this.pending.set(key, { sessionId, messageId, kind, text: delta, ordinal });
 
     if (this.flushTimer) return;
     this.flushTimer = setTimeout(() => this.flushPending(), 56);
@@ -621,7 +765,7 @@ class OpenCodeSSE {
     const store = useAppStore.getState();
 
     for (const item of batch) {
-      store.appendPart(item.sessionId, item.messageId, item.kind, item.text);
+      store.appendPart(item.sessionId, item.messageId, item.kind, item.text, item.ordinal);
     }
   }
 
@@ -799,22 +943,95 @@ class OpenCodeSSE {
         continue;
       }
 
+      if (item.type === 'skill') {
+        messages.push({
+          id: item.id,
+          sessionId,
+          role: 'assistant',
+          content: '',
+          timestamp,
+          parts: [{
+            type: 'skill',
+            id: item.skill ? String(item.skill) : undefined,
+            name: prettyValue(item.name ?? item.skill ?? 'Skill'),
+            text: typeof item.text === 'string' ? item.text : '',
+          }],
+        });
+        continue;
+      }
+
+      if (item.type === 'shell') {
+        const command = typeof item.command === 'string' ? item.command : '';
+        const output = toolContentText(item.output ?? item.text ?? '');
+        messages.push({
+          id: item.id,
+          sessionId,
+          role: 'assistant',
+          content: '',
+          timestamp,
+          parts: [{
+            type: 'tool',
+            name: 'shell',
+            title: command ? truncate(command, 150) : 'Comando do shell',
+            status: output ? 'done' : 'running',
+            input: command,
+            output,
+            startedAt: timestamp,
+            endedAt: output ? timestamp : undefined,
+          }],
+        });
+        continue;
+      }
+
       if (item.type !== 'assistant') continue;
 
       const parts: MessagePart[] = [];
       for (const part of Array.isArray(item.content) ? item.content : []) {
         if (!part) continue;
+        const ordinal = typeof part.ordinal === 'number' ? part.ordinal : undefined;
         if (part.type === 'text' && typeof part.text === 'string' && part.text.trim()) {
-          parts.push({ type: 'text', text: part.text });
+          parts.push({ type: 'text', text: part.text, ordinal });
         } else if (part.type === 'reasoning' && typeof part.text === 'string' && part.text.trim()) {
-          parts.push({ type: 'reasoning', text: part.text });
+          parts.push({ type: 'reasoning', text: part.text, ordinal });
+        } else if (part.type === 'skill') {
+          parts.push({
+            type: 'skill',
+            id: part.id ? String(part.id) : part.skill ? String(part.skill) : undefined,
+            name: prettyValue(part.name ?? part.skill ?? 'Skill'),
+            text: toolContentText(part.text ?? part.content ?? ''),
+            ordinal,
+          });
         } else if (part.type === 'tool') {
+          const state = part.state ?? {};
+          const status =
+            state.status === 'error'
+              ? 'error'
+              : state.status === 'completed'
+                ? 'done'
+                : state.status === 'streaming'
+                  ? 'streaming'
+                  : part.state
+                    ? 'running'
+                    : 'done';
+          const contentValue = state.content ?? state.output;
+          const metadata =
+            state.metadata && typeof state.metadata === 'object'
+              ? (state.metadata as Record<string, unknown>)
+              : undefined;
+          const titleValue = state.title ?? metadata?.title;
           parts.push({
             type: 'tool',
-            name: String(part.tool ?? part.name ?? 'tool'),
-            status: 'done',
-            input: part.state?.input ? JSON.stringify(part.state.input) : undefined,
-            output: part.state?.output ? String(part.state.output).slice(0, 4000) : undefined,
+            id: part.id ? String(part.id) : part.callID ? String(part.callID) : undefined,
+            name: prettyValue(part.tool ?? part.name ?? 'ferramenta'),
+            title: typeof titleValue === 'string' ? titleValue : undefined,
+            status,
+            input: state.input !== undefined ? prettyValue(state.input) : undefined,
+            output: contentValue !== undefined ? toolContentText(contentValue) : undefined,
+            metadata,
+            error: state.error ? toolErrorText(state.error) : undefined,
+            startedAt: typeof state.time?.start === 'number' ? state.time.start : undefined,
+            endedAt: typeof state.time?.end === 'number' ? state.time.end : undefined,
+            ordinal,
           });
         }
       }
@@ -822,7 +1039,7 @@ class OpenCodeSSE {
       const content = parts
         .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
         .map((part) => part.text)
-        .join('\n');
+        .join('\n\n');
 
       messages.push({
         id: item.id,
@@ -1196,12 +1413,12 @@ function toPendingPermission(request: any, fallbackSessionId: string): PendingPe
     sessionID: String(request.sessionID ?? fallbackSessionId),
     action: String(request.action ?? request.title ?? 'usar uma ferramenta'),
     resources: Array.isArray(request.resources)
-      ? request.resources.map((item: any) => String(item))
+      ? request.resources.map((item: any) => prettyValue(item))
       : Array.isArray(request.patterns)
-        ? request.patterns.map((item: any) => String(item))
+        ? request.patterns.map((item: any) => prettyValue(item))
         : [],
     message: typeof request.message === 'string' ? request.message : undefined,
-    save: Array.isArray(request.save) ? request.save.map((item: any) => String(item)) : undefined,
+    save: Array.isArray(request.save) ? request.save.map((item: any) => prettyValue(item)) : undefined,
   };
 }
 
@@ -1244,7 +1461,7 @@ function normalizeModels(payload: any, providerNames?: Map<string, string>): Mod
 
     out.push({
       value,
-      label: String(model.name ?? id),
+      label: prettyValue(model.name ?? id),
       provider: providerNames?.get(providerID) ?? providerID,
       providerID,
       modelID: id,
@@ -1262,7 +1479,7 @@ function normalizeModels(payload: any, providerNames?: Map<string, string>): Mod
       ? models.map((model: any) =>
           typeof model === 'string'
             ? ([model, model] as [string, any])
-            : ([String(model?.id ?? model?.name ?? ''), model] as [string, any])
+            : ([prettyValue(model?.id ?? model?.name ?? ''), model] as [string, any])
         )
       : Object.entries(models);
 
@@ -1310,7 +1527,7 @@ function normalizeModels(payload: any, providerNames?: Map<string, string>): Mod
       const id = String(model.id ?? model.value ?? '');
       if (!id || seen.has(id)) continue;
       seen.add(id);
-      out.push({ value: id, label: String(model.name ?? model.label ?? id), provider: String(model.provider ?? 'openCode') });
+      out.push({ value: id, label: prettyValue(model.name ?? model.label ?? id), provider: String(model.provider ?? 'openCode') });
     }
   }
 

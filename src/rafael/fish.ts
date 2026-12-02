@@ -50,16 +50,16 @@ export function spokenText(input: string, summary: FishConfig['summary']): strin
 
   if (!text) return '';
   if (summary === 'off') return '';
-  if (summary === 'full' || text.length <= 260) return text;
+  if (summary === 'full' || text.length <= 700) return text;
 
   // Resposta longa: fala as primeiras frases e avisa que o resto está na tela.
   const sentences = text.split(/(?<=[.!?…])\s+/);
   let out = '';
   for (const sentence of sentences) {
-    if ((out + ' ' + sentence).trim().length > 210) break;
+    if ((out + ' ' + sentence).trim().length > 680) break;
     out = (out + ' ' + sentence).trim();
   }
-  if (!out) out = text.slice(0, 200);
+  if (!out) out = text.slice(0, 680);
   return `${out} Os detalhes estão na tela.`;
 }
 
@@ -241,10 +241,12 @@ export function stopFish(): void {
 export function speakFish(
   text: string,
   onFail?: (speech: string) => void,
-  onDone?: () => void
+  onDone?: () => void,
+  voiceOverride?: string
 ): boolean {
   if (!fishReady) return false;
   const cfg = config();
+  if (voiceOverride) cfg.voice = voiceOverride;
   const speech = spokenText(text, cfg.summary);
   if (!speech) return false;
 

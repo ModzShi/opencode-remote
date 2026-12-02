@@ -22,7 +22,9 @@ import { haptic } from '@/utils/haptics';
 import { Orb, findOrbStyle, type OrbState } from '@/rafael/Orb';
 import { getDefaultModel, getModelProbe, refreshModels, useModels } from '@/rafael/models';
 import { ModelSheet } from '@/components/ModelSheet';
-import { speak, stopSpeaking, subscribeSpeaking, voiceReady, warmVoice } from '@/rafael/voice';
+import { speak, subscribeSpeaking, voiceReady, warmVoice } from '@/rafael/voice';
+import { narrateAnswer, narrateDetail, narrateProgress, stopNarration } from '@/rafael/narrator';
+import { toolLabel, toolSummary, truncate } from '@/utils/format';
 import type { AgentOption, ModelOption, ToolPart } from '@/types';
 import { modelDisplayLabel } from '@/utils/models';
 import { withPersona, isSiel } from '@/rafael/persona';
@@ -128,6 +130,61 @@ function bestModelMatch(target: string, models: ModelOption[]): ModelOption | nu
   return score >= 40 ? best : null;
 }
 
+function toolField(input: string | undefined, key: string): string {
+  if (!input) return '';
+  try {
+    const value = JSON.parse(input) as Record<string, unknown>;
+    const candidate = value[key];
+    return typeof candidate === 'string' ? candidate.trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+function baseName(value: string): string {
+  const parts = value.split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] ?? value;
+}
+
+/** Frase curta, específica e humana sobre o que a ferramenta faz agora. */
+function toolNarration(part: ToolPart): string {
+  const key = part.name.toLowerCase();
+  const summary = toolSummary(part.input, part.title);
+  if (/bash|shell|terminal/.test(key)) {
+    const command = toolField(part.input, 'command') || summary;
+    return command
+      ? `Rodando no terminal: ${truncate(command.replace(/\s+/g, ' '), 110)}. Vou usar o resultado como validação.`
+      : 'Rodando um comando no terminal. Vou validar o resultado antes de concluir.';
+  }
+  if (/edit|write|patch/.test(key)) {
+    const file = toolField(part.input, 'filePath') || toolField(part.input, 'path');
+    return file
+      ? `Editando ${baseName(file)}. Minha leitura é que um ajuste pontual resolve.`
+      : 'Editando os arquivos do projeto. Vou manter a mudança pequena e segura.';
+  }
+  if (/read/.test(key)) {
+    const file = toolField(part.input, 'filePath') || toolField(part.input, 'path');
+    return file ? `Lendo ${baseName(file)}.` : 'Lendo os arquivos do projeto.';
+  }
+  if (/grep|glob|search/.test(key)) {
+    const term = toolField(part.input, 'pattern') || toolField(part.input, 'query') || summary;
+    return term
+      ? `Procurando ${truncate(term.replace(/\s+/g, ' '), 70)} no projeto.`
+      : 'Procurando no projeto.';
+  }
+  if (/webfetch|websearch|http/.test(key)) {
+    const url = toolField(part.input, 'url');
+    return url ? `Consultando ${truncate(url, 70)}.` : 'Consultando a web.';
+  }
+  if (/task|agent|subagent/.test(key)) return 'Delegando essa parte para um subagente.';
+  if (/todo/.test(key)) return 'Atualizando o plano da tarefa.';
+  if (/skill/.test(key)) {
+    const name = toolField(part.input, 'name') || part.title;
+    return name ? `Carregando a skill ${name}.` : 'Carregando uma skill.';
+  }
+  return `Usando ${toolLabel(part.name)}.`;
+}
+
 export function RafaelScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -194,7 +251,8 @@ export function RafaelScreen() {
   }, [messages]);
 
   const runningTool = lastAssistant?.parts?.find(
-    (part): part is ToolPart => part.type === 'tool' && part.status === 'running'
+    (part): part is ToolPart =>
+      part.type === 'tool' && (part.status === 'running' || part.status === 'streaming')
   );
   const parts = lastAssistant?.parts ?? [];
   let lastReasoning = -1;
@@ -211,25 +269,27 @@ export function RafaelScreen() {
     ? 'error'
     : connectionStatus !== 'connected'
       ? 'connecting'
-      : audioSpeaking
-        ? 'speaking'
-        : listening || writing || sending
-          ? 'listening'
-          : running
-            ? runningTool
-              ? 'working'
-              : analyzing
-                ? 'analyzing'
-                : lastAssistant?.streaming
-                  ? 'speaking'
-                  : 'thinking'
-            : 'idle';
+      : listening || writing || sending
+        ? 'listening'
+        : running
+          ? runningTool
+            ? 'working'
+            : analyzing
+              ? 'analyzing'
+              : audioSpeaking
+                ? 'speaking'
+                : 'thinking'
+          : audioSpeaking
+            ? 'speaking'
+            : lastAssistant?.streaming
+              ? 'speaking'
+              : 'idle';
 
   const subtitle = useMemo(() => {
     if (notice) return captionText(notice, 200);
     if (listening) return heard.trim() ? captionText(heard, 200) : 'Pode falar…';
     if (writing && draft.trim().length > 0) return captionText(draft, 220);
-    if (runningTool) return `Executando ${captionText(runningTool.name, 80)}…`;
+    if (runningTool) return `Executando ${captionText(toolLabel(runningTool.name), 80)}…`;
     if (analyzing) return 'Analisando o problema…';
     const text = lastAssistant?.content?.trim();
     if (text) return captionText(text, 240);
@@ -281,15 +341,49 @@ export function RafaelScreen() {
     });
   }, [activeSessionId, sessions]);
 
-  // Rafael fala a resposta quando o streaming termina.
+  // Rafael fala a resposta quando o streaming termina. A resposta final tem
+  // prioridade absoluta: interrompe a narração de progresso na hora.
   useEffect(() => {
     if (!voiceReady.speech) return;
     if (!lastAssistant || lastAssistant.streaming || listening || lastAssistant.interrupted) return;
     const text = lastAssistant.content?.trim();
     if (!text || text === lastSpoken.current) return;
     lastSpoken.current = text;
-    speak(text);
+    narrateAnswer(text);
   }, [lastAssistant, listening]);
+
+  // Enquanto a tarefa roda, narra o estado em frases curtas e humanas. É voz
+  // de fundo: nunca segura a requisição nem substitui a resposta final.
+  const narratedState = useRef('');
+  useEffect(() => {
+    if (!running) {
+      narratedState.current = '';
+      return;
+    }
+    if (!voiceReady.speech || listening || pendingPermission || writing || sending) return;
+    let phrase = '';
+    if (runningTool) phrase = toolNarration(runningTool);
+    else if (analyzing) phrase = 'Analisando o problema e organizando os próximos passos.';
+    else if (lastAssistant?.streaming) phrase = 'Estou trabalhando nisso.';
+    if (!phrase || phrase === narratedState.current) return;
+    narratedState.current = phrase;
+    narrateProgress(phrase);
+  }, [analyzing, lastAssistant?.streaming, listening, pendingPermission, running, runningTool, sending, writing]);
+
+  // Pedido de permissão entra na frente da narração de progresso.
+  const narratedPermission = useRef('');
+  useEffect(() => {
+    if (!voiceReady.speech || !pendingPermission || listening) return;
+    if (narratedPermission.current === pendingPermission.id) return;
+    narratedPermission.current = pendingPermission.id;
+    const action = pendingPermission.action || 'usar uma ferramenta';
+    narrateDetail(`Preciso da sua permissão para ${action}.`);
+  }, [listening, pendingPermission]);
+
+  // Ao ouvir o usuário, cala a narração para não captar a própria voz.
+  useEffect(() => {
+    if (listening) stopNarration();
+  }, [listening]);
 
   useEffect(() => {
     warmVoice();
@@ -298,13 +392,13 @@ export function RafaelScreen() {
   useEffect(() => subscribeSpeaking(setAudioSpeaking), []);
 
   useEffect(() => () => {
-    stopSpeaking();
+    stopNarration();
     if (sendTimer.current) clearTimeout(sendTimer.current);
   }, []);
 
   const close = useCallback(() => {
     haptic('light');
-    stopSpeaking();
+    stopNarration();
     if (router.canGoBack()) router.back();
     else router.replace('/(tabs)/terminal');
   }, [router]);
@@ -329,7 +423,7 @@ export function RafaelScreen() {
   const interruptTask = useCallback(async () => {
     if (!activeSessionId || interrupting) return;
     haptic('tap');
-    stopSpeaking();
+    stopNarration();
     setInterrupting(true);
     const result = await websocket.interruptSession(activeSessionId);
     setInterrupting(false);
@@ -453,7 +547,7 @@ export function RafaelScreen() {
         setHeard('');
         heardRef.current = '';
         if (!running) {
-          stopSpeaking();
+          stopNarration();
           setNotice('Tudo parado.');
           return;
         }
@@ -478,7 +572,7 @@ export function RafaelScreen() {
       setSending(true);
       setHeard('');
       heardRef.current = '';
-      stopSpeaking();
+      stopNarration();
       const briefKey = activeSessionId + ':' + String(voiceId ?? '');
       const firstMessage = !briefed.current.has(briefKey);
       const ok = await websocket.sendCommand(firstMessage ? withPersona(text, voiceId) : text, activeSessionId);
@@ -575,7 +669,7 @@ export function RafaelScreen() {
     }
 
     haptic('light');
-    stopSpeaking();
+    stopNarration();
     if (sendTimer.current) {
       clearTimeout(sendTimer.current);
       sendTimer.current = null;

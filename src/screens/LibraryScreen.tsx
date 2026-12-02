@@ -2,7 +2,9 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Clipboard,
   KeyboardAvoidingView,
+  Linking,
   Modal,
   Platform,
   Pressable,
@@ -13,15 +15,22 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Bot,
+  Check,
   ChevronRight,
+  Compass,
+  Copy,
+  ExternalLink,
+  FileText,
   Puzzle,
   RefreshCw,
   Search,
   Sparkles,
   Wand2,
+  Wrench,
   X,
 } from 'lucide-react-native';
 import { useTheme } from '@/hooks/useTheme';
@@ -31,13 +40,22 @@ import { haptic } from '@/utils/haptics';
 import { Markdown } from '@/components/Markdown';
 import { radius } from '@/theme';
 import type { AgentOption, PluginInfo, SkillInfo } from '@/types';
+import { CATALOG, type CatalogItem, type CatalogKind } from '@/utils/catalog';
 
-type Segment = 'skills' | 'plugins' | 'agents';
+type Segment = 'skills' | 'plugins' | 'agents' | 'discover';
+
+const CATALOG_LABELS: Record<CatalogItem['kind'], string> = {
+  skill: 'skill',
+  plugin: 'plugin',
+  tool: 'ferramenta',
+  prompt: 'prompt',
+};
 
 const SEGMENTS: { id: Segment; label: string; icon: typeof Sparkles }[] = [
   { id: 'skills', label: 'Skills', icon: Sparkles },
   { id: 'plugins', label: 'Plugins', icon: Puzzle },
-  { id: 'agents', label: 'Subagentes', icon: Bot },
+  { id: 'agents', label: 'Agentes', icon: Bot },
+  { id: 'discover', label: 'Explorar', icon: Compass },
 ];
 
 export function LibraryScreen() {
@@ -46,6 +64,8 @@ export function LibraryScreen() {
   const pairedSession = useAppStore((state) => state.pairedSession);
   const connectionStatus = useAppStore((state) => state.connectionStatus);
   const connected = connectionStatus === 'connected';
+  const router = useRouter();
+  const setPendingInput = useAppStore((state) => state.setPendingInput);
 
   const [segment, setSegment] = useState<Segment>('skills');
   const [skills, setSkills] = useState<SkillInfo[]>([]);
@@ -55,6 +75,7 @@ export function LibraryScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
+  const [catalogKind, setCatalogKind] = useState<'all' | CatalogKind>('all');
   const [openSkill, setOpenSkill] = useState<SkillInfo | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -118,6 +139,67 @@ export function LibraryScreen() {
     );
   }, [agents, query]);
 
+  const filteredCatalog = useMemo(() => {
+    const term = query.trim().toLowerCase();
+    return CATALOG.filter((item) => {
+      if (catalogKind !== 'all' && item.kind !== catalogKind) return false;
+      if (!term) return true;
+      return (
+        item.name.toLowerCase().includes(term) ||
+        item.repo.toLowerCase().includes(term) ||
+        item.description.toLowerCase().includes(term) ||
+        CATALOG_LABELS[item.kind].includes(term)
+      );
+    });
+  }, [catalogKind, query]);
+
+  const installedCatalog = useMemo(() => {
+    const values: string[] = [];
+    skills.forEach((skill) => values.push(skill.id, skill.name));
+    plugins.forEach((plugin) => {
+      values.push(plugin.source);
+      if (plugin.id) values.push(plugin.id);
+    });
+    return new Set(values.map((value) => value.toLowerCase()));
+  }, [skills, plugins]);
+
+  const catalogInstalled = useCallback(
+    (item: CatalogItem) => {
+      const repoName = (item.repo.split('/').pop() ?? item.id).replace(/\.git$/, '').toLowerCase();
+      const name = item.name.toLowerCase();
+      return [...installedCatalog].some((value) => {
+        const clean = value.replace(/[\/]+$/, '').toLowerCase();
+        return clean === repoName || clean.endsWith(`/${repoName}`) || clean === name;
+      });
+    },
+    [installedCatalog]
+  );
+
+  const sendCatalogItem = useCallback(
+    (item: CatalogItem) => {
+      haptic('tap');
+      setPendingInput(item.use);
+      router.navigate('/(tabs)/terminal');
+    },
+    [router, setPendingInput]
+  );
+
+  const copyCatalogItem = useCallback((item: CatalogItem) => {
+    try {
+      Clipboard.setString(item.use);
+      haptic('success');
+    } catch {
+      Alert.alert('Não deu', 'Não consegui copiar para a área de transferência.');
+    }
+  }, []);
+
+  const openCatalogItem = useCallback((item: CatalogItem) => {
+    haptic('light');
+    void Linking.openURL(item.repo).catch(() => {
+      Alert.alert('Não deu', 'Não consegui abrir o GitHub.');
+    });
+  }, []);
+
   const createSubagent = useCallback(async () => {
     const name = form.name.trim();
     const description = form.description.trim();
@@ -151,6 +233,7 @@ export function LibraryScreen() {
     skills: skills.length,
     plugins: plugins.length,
     agents: agents.length,
+    discover: CATALOG.length,
   };
 
   if (!pairedSession) {
@@ -205,13 +288,14 @@ export function LibraryScreen() {
             >
               <Icon size={14} color={active ? colors.primary : colors.mutedForeground} strokeWidth={2.2} />
               <Text
+                numberOfLines={1}
                 style={[
                   styles.segmentLabel,
                   { color: active ? colors.foreground : colors.mutedForeground },
                 ]}
               >
                 {label}
-                {counts[id] > 0 ? ` · ${counts[id]}` : ''}
+                {id !== 'discover' && counts[id] > 0 ? ` · ${counts[id]}` : ''}
               </Text>
             </Pressable>
           );
@@ -224,7 +308,13 @@ export function LibraryScreen() {
           <TextInput
             value={query}
             onChangeText={setQuery}
-            placeholder={segment === 'skills' ? 'Buscar skill…' : 'Buscar subagente…'}
+            placeholder={
+              segment === 'skills'
+                ? 'Buscar skill…'
+                : segment === 'agents'
+                  ? 'Buscar subagente…'
+                  : 'Buscar no catálogo…'
+            }
             placeholderTextColor={colors.mutedForeground}
             style={[styles.searchInput, { color: colors.foreground }]}
             autoCapitalize="none"
@@ -311,17 +401,19 @@ export function LibraryScreen() {
                     {plugin.source.split('/').pop() ?? plugin.source}
                   </Text>
                   <Text style={[styles.cardText, { color: colors.mutedForeground }]} numberOfLines={2}>
-                    {plugin.source}
+                    {plugin.description || plugin.source}
                   </Text>
                   <View style={styles.featureRow}>
                     <View style={[styles.badge, { backgroundColor: colors.muted }]}>
                       <Text style={[styles.badgeText, { color: colors.mutedForeground }]}>
-                        {plugin.state}
+                        {plugin.state.length > 32 ? `${plugin.state.slice(0, 32)}…` : plugin.state}
                       </Text>
                     </View>
                     {plugin.features.slice(0, 4).map((feature) => (
                       <View key={feature} style={[styles.badge, { backgroundColor: colors.primaryMuted }]}>
-                        <Text style={[styles.badgeText, { color: colors.primary }]}>{feature}</Text>
+                        <Text style={[styles.badgeText, { color: colors.primary }]}>
+                          {feature.length > 28 ? `${feature.slice(0, 28)}…` : feature}
+                        </Text>
                       </View>
                     ))}
                   </View>
@@ -398,6 +490,81 @@ export function LibraryScreen() {
             ) : null}
           </View>
         ) : null}
+      {segment === 'discover' ? (
+        <View style={styles.list}>
+          <View style={[styles.catalogIntro, { backgroundColor: colors.primaryMuted, borderColor: colors.border }]}>
+            <View style={[styles.cardIcon, { backgroundColor: colors.card }]}>
+              <Compass size={18} color={colors.primary} strokeWidth={2} />
+            </View>
+            <View style={{ flex: 1, gap: 3 }}>
+              <Text style={[styles.cardTitle, { color: colors.foreground }]}>Catálogo integrado</Text>
+              <Text style={[styles.cardText, { color: colors.mutedForeground }]}>
+                Skills, plugins, MCPs e prompts conhecidos. Use no chat para o agente instalar com
+                diff e confirmação — nada é gravado sem você aprovar.
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.catalogFilters}>
+            {(
+              [
+                { id: 'all', label: 'Todos' },
+                { id: 'skill', label: 'Skills' },
+                { id: 'plugin', label: 'Plugins' },
+                { id: 'tool', label: 'Ferramentas' },
+                { id: 'prompt', label: 'Prompts' },
+              ] as const
+            ).map((filter) => {
+              const active = catalogKind === filter.id;
+              return (
+                <Pressable
+                  key={filter.id}
+                  onPress={() => {
+                    haptic('tap');
+                    setCatalogKind(filter.id);
+                  }}
+                  style={[
+                    styles.catalogFilter,
+                    {
+                      backgroundColor: active ? colors.primary : colors.muted,
+                      borderColor: active ? colors.primary : colors.border,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.catalogFilterText,
+                      { color: active ? colors.primaryForeground : colors.mutedForeground },
+                    ]}
+                  >
+                    {filter.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          {filteredCatalog.map((item) => (
+            <CatalogCard
+              key={item.id}
+              item={item}
+              installed={catalogInstalled(item)}
+              colors={colors}
+              onUse={() => sendCatalogItem(item)}
+              onCopy={() => copyCatalogItem(item)}
+              onOpen={() => openCatalogItem(item)}
+            />
+          ))}
+          {filteredCatalog.length === 0 ? (
+            <Empty
+              icon={Compass}
+              title="Nada encontrado"
+              text="Tente pelo nome do projeto, tipo (skill, plugin, MCP) ou descrição."
+              colors={colors}
+            />
+          ) : null}
+        </View>
+      ) : null}
       </ScrollView>
 
       <SkillModal skill={openSkill} onClose={() => setOpenSkill(null)} colors={colors} />
@@ -474,6 +641,81 @@ export function LibraryScreen() {
           </View>
         </KeyboardAvoidingView>
       </Modal>
+    </View>
+  );
+}
+
+function CatalogCard({
+  item,
+  installed,
+  colors,
+  onUse,
+  onCopy,
+  onOpen,
+}: {
+  item: CatalogItem;
+  installed: boolean;
+  colors: ReturnType<typeof useTheme>['colors'];
+  onUse: () => void;
+  onCopy: () => void;
+  onOpen: () => void;
+}) {
+  const Icon =
+    item.kind === 'skill'
+      ? Sparkles
+      : item.kind === 'plugin'
+        ? Puzzle
+        : item.kind === 'tool'
+          ? Wrench
+          : FileText;
+  const repoLabel = item.repo.replace(/^https?:\/\/github\.com\//, '');
+
+  return (
+    <View style={[styles.catalogCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+      <View style={styles.catalogHead}>
+        <View style={[styles.cardIcon, { backgroundColor: colors.primaryMuted }]}>
+          <Icon size={18} color={colors.primary} strokeWidth={2} />
+        </View>
+        <View style={{ flex: 1, gap: 2 }}>
+          <View style={styles.cardTitleRow}>
+            <Text style={[styles.cardTitle, { color: colors.foreground }]} numberOfLines={1}>
+              {item.name}
+            </Text>
+            {installed ? (
+              <View style={[styles.badge, { backgroundColor: colors.successSurface }]}>
+                <Check size={10} color={colors.success} strokeWidth={3} />
+                <Text style={[styles.badgeText, { color: colors.success }]}>instalado</Text>
+              </View>
+            ) : null}
+          </View>
+          <Text style={[styles.cardHint, { color: colors.mutedForeground }]} numberOfLines={1}>
+            {CATALOG_LABELS[item.kind]} · {repoLabel}
+          </Text>
+        </View>
+      </View>
+
+      <Text style={[styles.cardText, { color: colors.foreground }]}>{item.description}</Text>
+      <Text style={[styles.catalogWhy, { color: colors.mutedForeground }]}>{item.why}</Text>
+
+      <View style={styles.catalogActions}>
+        <Pressable
+          onPress={onUse}
+          style={({ pressed }) => [
+            styles.catalogPrimary,
+            { backgroundColor: colors.primary, opacity: pressed ? 0.75 : 1 },
+          ]}
+        >
+          <Text style={[styles.catalogPrimaryText, { color: colors.primaryForeground }]}>Usar no chat</Text>
+        </Pressable>
+        <Pressable onPress={onCopy} hitSlop={8} style={styles.catalogAction}>
+          <Copy size={13} color={colors.mutedForeground} />
+          <Text style={[styles.catalogActionText, { color: colors.mutedForeground }]}>Copiar</Text>
+        </Pressable>
+        <Pressable onPress={onOpen} hitSlop={8} style={styles.catalogAction}>
+          <ExternalLink size={13} color={colors.mutedForeground} />
+          <Text style={[styles.catalogActionText, { color: colors.mutedForeground }]}>GitHub</Text>
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -596,6 +838,35 @@ const styles = StyleSheet.create({
     borderRadius: radius.lg,
     borderWidth: StyleSheet.hairlineWidth,
   },
+  catalogIntro: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 11,
+    padding: 12,
+    borderRadius: radius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  catalogCard: {
+    gap: 8,
+    padding: 12,
+    borderRadius: radius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  catalogHead: { flexDirection: 'row', alignItems: 'center', gap: 11 },
+  catalogFilters: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 2 },
+  catalogFilter: {
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+  },
+  catalogFilterText: { fontSize: 11.5, fontWeight: '600' },
+  catalogWhy: { fontSize: 11, lineHeight: 16, fontStyle: 'italic' },
+  catalogActions: { flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 2 },
+  catalogPrimary: { borderRadius: 8, paddingHorizontal: 12, paddingVertical: 7 },
+  catalogPrimaryText: { fontSize: 12, fontWeight: '700' },
+  catalogAction: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  catalogActionText: { fontSize: 11.5, fontWeight: '600' },
   createCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -616,7 +887,14 @@ const styles = StyleSheet.create({
   cardTitle: { fontSize: 14.5, fontWeight: '700', flexShrink: 1 },
   cardText: { fontSize: 12, lineHeight: 17 },
   cardHint: { fontSize: 10.5, fontWeight: '600', opacity: 0.8 },
-  badge: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6 },
+  badge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
   badgeText: { fontSize: 9.5, fontWeight: '800', letterSpacing: 0.2 },
   featureRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 5, marginTop: 2 },
   emptyCard: {

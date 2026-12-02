@@ -55,7 +55,8 @@ interface AppState {
     sessionId: string,
     messageId: string,
     kind: 'text' | 'reasoning',
-    delta: string
+    delta: string,
+    ordinal?: number
   ) => void;
 
   // Terminal
@@ -211,7 +212,7 @@ export const useAppStore = create<AppState>()(
           if (!touched) return {};
           return { messages: { ...state.messages, [sessionId]: next } };
         }),
-      appendPart: (sessionId, messageId, kind, delta) =>
+      appendPart: (sessionId, messageId, kind, delta, ordinal) =>
         set((state) => {
           const list = state.messages[sessionId];
           if (!list) return {};
@@ -223,20 +224,37 @@ export const useAppStore = create<AppState>()(
             ? [...message.parts]
             : [{ type: 'text', text: message.content }];
 
-          const partIndex = parts.findIndex((part) => part.type === kind);
+          // Cada bloco de texto/raciocínio tem um ordinal no OpenCode. Sem isso,
+          // texto posterior a uma ferramenta era colado no primeiro bloco e a
+          // ordem exibida no chat deixava de ser a ordem real da execução.
+          let partIndex = -1;
+          if (ordinal === undefined) {
+            for (let i = parts.length - 1; i >= 0; i -= 1) {
+              if (parts[i].type === kind) {
+                partIndex = i;
+                break;
+              }
+            }
+          } else {
+            partIndex = parts.findIndex((part) => part.type === kind && part.ordinal === ordinal);
+          }
           if (partIndex === -1) {
-            parts.push(kind === 'reasoning' ? { type: 'reasoning', text: delta } : { type: 'text', text: delta });
+            parts.push(
+              kind === 'reasoning'
+                ? { type: 'reasoning', text: delta, ordinal }
+                : { type: 'text', text: delta, ordinal }
+            );
           } else {
             const part = parts[partIndex];
             if (part.type === 'text' || part.type === 'reasoning') {
-              parts[partIndex] = { ...part, text: part.text + delta };
+              parts[partIndex] = { ...part, text: part.text + delta, ordinal: part.ordinal ?? ordinal };
             }
           }
 
           const content = parts
             .filter((part): part is TextPart => part.type === 'text')
             .map((part) => part.text)
-            .join('');
+            .join('\n\n');
 
           const next = [...list];
           next[index] = {

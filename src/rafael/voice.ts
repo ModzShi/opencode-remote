@@ -138,7 +138,7 @@ function start(clean: string) {
           (speech) => {
             // A nuvem falhou: usa a voz do sistema para não ficar em silêncio.
             if (id !== runId) return;
-            speakNative(speech.slice(0, 600), id);
+            speakNative(speech.slice(0, 4000), id);
           },
           () => finish(id)
         )
@@ -149,7 +149,7 @@ function start(clean: string) {
       // cai para a voz nativa
     }
   }
-  speakNative(clean.slice(0, 600), id);
+  speakNative(clean.slice(0, 4000), id);
 }
 
 export function speak(text: string) {

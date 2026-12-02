@@ -1,12 +1,24 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
-import { AlertTriangle, Brain, ChevronDown, ChevronRight, Wrench } from 'lucide-react-native';
+import { Animated, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  AlertTriangle,
+  Bot,
+  Brain,
+  ChevronDown,
+  ChevronRight,
+  FileText,
+  Globe,
+  Search,
+  Sparkles,
+  Terminal,
+  Wrench,
+} from 'lucide-react-native';
 import { useTheme } from '@/hooks/useTheme';
 import { Avatar } from './Avatar';
 import { ThinkingIndicator } from './ThinkingIndicator';
 import { fonts, radius, space } from '@/theme';
-import { MessagePart, OpenCodeMessage, ToolPart } from '@/types';
-import { formatCount, truncate } from '@/utils/format';
+import { MessagePart, OpenCodeMessage, SkillPart, ToolPart } from '@/types';
+import { formatCount, formatDuration, toolLabel, toolSummary, truncate } from '@/utils/format';
 import { Markdown } from './Markdown';
 import { CopyButton } from './CopyButton';
 import { stripPersona } from '@/rafael/persona';
@@ -71,26 +83,176 @@ function Caret() {
   );
 }
 
+function ToolGlyph({ name, color }: { name: string; color: string }) {
+  const key = name.toLowerCase();
+  if (/bash|shell|terminal/.test(key)) return <Terminal size={13} color={color} strokeWidth={2.2} />;
+  if (/read|write|edit|patch|file/.test(key)) return <FileText size={13} color={color} strokeWidth={2.2} />;
+  if (/grep|glob|search|list/.test(key)) return <Search size={13} color={color} strokeWidth={2.2} />;
+  if (/web|fetch|http/.test(key)) return <Globe size={13} color={color} strokeWidth={2.2} />;
+  if (/task|agent|subagent/.test(key)) return <Bot size={13} color={color} strokeWidth={2.2} />;
+  return <Wrench size={13} color={color} strokeWidth={2.2} />;
+}
+
+function safeDetail(value: string | undefined): string {
+  if (!value || value === '[object Object]') return '';
+  return value;
+}
+
 function ToolRow({ part }: { part: ToolPart }) {
   const { colors } = useTheme();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(part.status === 'error');
   const statusColor =
-    part.status === 'error' ? colors.destructive : part.status === 'running' ? colors.warning : colors.success;
-  const detail = part.output ?? part.input ?? '';
+    part.status === 'error'
+      ? colors.destructive
+      : part.status === 'done'
+        ? colors.success
+        : colors.warning;
+  const statusLabel =
+    part.status === 'error'
+      ? 'falhou'
+      : part.status === 'done'
+        ? 'concluído'
+        : part.status === 'streaming'
+          ? 'preparando'
+          : 'executando';
+  const input = safeDetail(part.input);
+  const output = safeDetail(part.output);
+  const error = safeDetail(part.error);
+  const summary = toolSummary(input, part.title);
+  const inputLabel = /bash|shell|terminal/.test(part.name.toLowerCase()) ? 'Comando' : 'Entrada';
+  const metadataChips = useMemo(() => {
+    if (!part.metadata) return [] as { key: string; value: string }[];
+    return Object.entries(part.metadata)
+      .filter(([key, value]) => {
+        if (/^(title|time)$/i.test(key)) return false;
+        return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean';
+      })
+      .map(([key, value]) => ({ key, value: truncate(String(value), 80) }))
+      .filter((item) => item.value.length > 0)
+      .slice(0, 4);
+  }, [part.metadata]);
+  const hasDetails = Boolean(input || output || error || metadataChips.length);
+  const duration =
+    part.startedAt && part.endedAt && part.endedAt >= part.startedAt
+      ? formatDuration(part.endedAt - part.startedAt)
+      : '';
+  const detailPreview = error || output || input || summary;
 
   return (
     <View style={[styles.tool, { borderColor: colors.border, backgroundColor: colors.surface }]}>
       <Pressable
-        onPress={() => setOpen((value) => !value)}
+        onPress={() => hasDetails && setOpen((value) => !value)}
         style={styles.toolHead}
         accessibilityRole="button"
-        accessibilityLabel={`Ferramenta ${part.name}`}
+        accessibilityLabel={`Ferramenta ${toolLabel(part.name)}, ${statusLabel}`}
       >
-        <Wrench size={13} color={colors.mutedForeground} strokeWidth={2.2} />
+        <ToolGlyph name={part.name} color={colors.mutedForeground} />
+        <Text style={[styles.toolName, { color: colors.foreground }]} numberOfLines={1}>
+          {toolLabel(part.name)}
+        </Text>
+        {duration ? (
+          <Text style={[styles.toolDuration, { color: colors.mutedForeground }]}>{duration}</Text>
+        ) : null}
+        <View style={[styles.toolDot, { backgroundColor: statusColor }]} />
+        <Text style={[styles.toolStatus, { color: statusColor }]}>{statusLabel}</Text>
+        {hasDetails ? (
+          open ? (
+            <ChevronDown size={14} color={colors.mutedForeground} />
+          ) : (
+            <ChevronRight size={14} color={colors.mutedForeground} />
+          )
+        ) : null}
+      </Pressable>
+
+      {!open && detailPreview ? (
+        <Text style={[styles.toolPreview, { color: colors.mutedForeground }]} numberOfLines={1}>
+          {truncate(detailPreview.replace(/\s+/g, ' ').trim(), 130)}
+        </Text>
+      ) : null}
+
+      {open ? (
+        <View style={[styles.toolBody, { borderTopColor: colors.border }]}>
+          {summary ? (
+            <Text selectable style={[styles.toolSummary, { color: colors.foreground }]}>
+              {summary}
+            </Text>
+          ) : null}
+          {metadataChips.length ? (
+            <View style={styles.toolChips}>
+              {metadataChips.map((chip) => (
+                <View
+                  key={chip.key}
+                  style={[styles.toolChip, { backgroundColor: colors.codeBackground, borderColor: colors.codeBorder }]}
+                >
+                  <Text style={[styles.toolChipText, { color: colors.mutedForeground }]} numberOfLines={1}>
+                    {chip.key}: {chip.value}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          ) : null}
+          {input ? (
+            <View style={styles.toolSection}>
+              <Text style={[styles.toolSectionTitle, { color: colors.mutedForeground }]}>{inputLabel}</Text>
+              <ScrollView
+                style={[styles.toolCode, { backgroundColor: colors.codeBackground, borderColor: colors.codeBorder }]}
+                contentContainerStyle={styles.toolCodeContent}
+                nestedScrollEnabled
+              >
+                <Text selectable style={[styles.toolCodeText, { color: colors.foreground }]}>
+                  {truncate(input, 12000)}
+                </Text>
+              </ScrollView>
+            </View>
+          ) : null}
+          {output ? (
+            <View style={styles.toolSection}>
+              <View style={styles.toolSectionHead}>
+                <Text style={[styles.toolSectionTitle, { color: colors.mutedForeground }]}>Saída</Text>
+                <CopyButton value={output} compact />
+              </View>
+              <ScrollView
+                style={[styles.toolCode, { backgroundColor: colors.codeBackground, borderColor: colors.codeBorder }]}
+                contentContainerStyle={styles.toolCodeContent}
+                nestedScrollEnabled
+              >
+                <Text selectable style={[styles.toolCodeText, { color: colors.foreground }]}>
+                  {truncate(output, 24000)}
+                </Text>
+              </ScrollView>
+            </View>
+          ) : null}
+          {error ? (
+            <View style={[styles.toolError, { backgroundColor: colors.errorSurface, borderColor: colors.destructive }]}>
+              <AlertTriangle size={13} color={colors.destructive} strokeWidth={2.2} />
+              <Text selectable style={[styles.toolErrorText, { color: colors.destructive }]}>
+                {truncate(error, 6000)}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function SkillRow({ part }: { part: SkillPart }) {
+  const { colors } = useTheme();
+  const [open, setOpen] = useState(false);
+  const detail = safeDetail(part.text);
+  return (
+    <View style={[styles.skill, { borderColor: colors.border, backgroundColor: colors.primaryMuted }]}>
+      <Pressable
+        onPress={() => detail && setOpen((value) => !value)}
+        style={styles.toolHead}
+        accessibilityRole="button"
+        accessibilityLabel={`Skill ${part.name}`}
+      >
+        <Sparkles size={13} color={colors.primary} strokeWidth={2.2} />
         <Text style={[styles.toolName, { color: colors.foreground }]} numberOfLines={1}>
           {part.name}
         </Text>
-        <View style={[styles.toolDot, { backgroundColor: statusColor }]} />
+        <Text style={[styles.toolStatus, { color: colors.primary }]}>skill</Text>
         {detail ? (
           open ? (
             <ChevronDown size={14} color={colors.mutedForeground} />
@@ -99,14 +261,9 @@ function ToolRow({ part }: { part: ToolPart }) {
           )
         ) : null}
       </Pressable>
-      {detail && !open ? (
-        <Text style={[styles.toolPreview, { color: colors.mutedForeground }]} numberOfLines={1}>
-          {truncate(detail.replace(/\s+/g, ' '), 110)}
-        </Text>
-      ) : null}
-      {detail && open ? (
-        <Text selectable style={[styles.toolOutput, { color: colors.foreground, borderTopColor: colors.border }]}>
-          {truncate(detail, 2600)}
+      {open && detail ? (
+        <Text selectable style={[styles.toolPreview, { color: colors.mutedForeground }]}>
+          {truncate(detail, 6000)}
         </Text>
       ) : null}
     </View>
@@ -152,16 +309,19 @@ export const MessageItem = React.memo(function MessageItem({
 }: MessageItemProps) {
   const { colors } = useTheme();
   const parts: MessagePart[] = message.parts ?? (message.content ? [{ type: 'text', text: message.content }] : []);
-  const reasoning = parts.find((part) => part.type === 'reasoning');
-  const tools = parts.filter((part): part is ToolPart => part.type === 'tool');
   const text = cleanText(
     stripPersona(
       parts
         .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
         .map((part) => part.text)
-        .join('\n')
+        .join('\n\n')
     )
   );
+  const hasText = parts.some((part) => part.type === 'text' && part.text.trim().length > 0);
+  const hasTimeline = parts.some((part) => {
+    if (part.type === 'text' || part.type === 'reasoning') return part.text.trim().length > 0;
+    return true;
+  });
 
   if (message.role === 'user') {
     return (
@@ -204,17 +364,31 @@ export const MessageItem = React.memo(function MessageItem({
         </View>
 
         <View style={styles.assistantBody}>
-          {reasoning && reasoning.type === 'reasoning' && reasoning.text ? (
-            <Reasoning text={reasoning.text} />
-          ) : null}
-
-          {text ? (
-            <View style={{ marginTop: reasoning ? 8 : 0 }}>
-              <Markdown text={text} fontSize={fontSize} />
-            </View>
-          ) : message.streaming ? (
-            <ThinkingIndicator />
-          ) : null}
+          <View style={styles.timeline}>
+            {parts.map((part, index) => {
+              if (part.type === 'reasoning' && part.text.trim()) {
+                return <Reasoning key={part.ordinal ?? `reasoning-${index}`} text={part.text} />;
+              }
+              if (part.type === 'text') {
+                const rendered = cleanText(stripPersona(part.text));
+                if (!rendered.trim()) return null;
+                return (
+                  <View key={part.ordinal ?? `text-${index}`}>
+                    <Markdown text={rendered} fontSize={fontSize} />
+                  </View>
+                );
+              }
+              if (part.type === 'tool') {
+                return <ToolRow key={part.id ?? `tool-${part.name}-${index}`} part={part} />;
+              }
+              if (part.type === 'skill') {
+                return <SkillRow key={part.id ?? `skill-${part.name}-${index}`} part={part} />;
+              }
+              return null;
+            })}
+            {message.streaming && !hasTimeline ? <ThinkingIndicator /> : null}
+            {message.streaming && hasText ? <Caret /> : null}
+          </View>
 
           {message.error ? (
             <View style={[styles.error, { backgroundColor: colors.errorSurface, borderColor: colors.destructive }]}>
@@ -225,15 +399,6 @@ export const MessageItem = React.memo(function MessageItem({
             </View>
           ) : null}
 
-          {tools.length ? (
-            <View style={{ gap: 6, marginTop: 10 }}>
-              {tools.map((part, index) => (
-                <ToolRow key={`${part.name}-${index}`} part={part} />
-              ))}
-            </View>
-          ) : null}
-
-          {message.streaming && text ? <Caret /> : null}
 
           {!message.streaming && (text || meta) ? (
             <View style={styles.footer}>
@@ -271,6 +436,13 @@ const styles = StyleSheet.create({
   },
   avatarSpacer: { width: 24 },
   assistantBody: { flex: 1, paddingLeft: 10 },
+  timeline: { gap: 8 },
+  skill: {
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: radius.md,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
   reasoning: {
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: radius.md,
@@ -292,13 +464,28 @@ const styles = StyleSheet.create({
   toolName: { flex: 1, fontSize: 12.5, fontWeight: '600' },
   toolDot: { width: 6, height: 6, borderRadius: 3 },
   toolPreview: { fontSize: 11.5, marginTop: 4 },
-  toolOutput: {
-    fontSize: 11.5,
-    marginTop: 8,
-    paddingTop: 8,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    fontFamily: fonts.mono,
+  toolDuration: { fontSize: 10.5, fontVariant: ['tabular-nums'] },
+  toolStatus: { fontSize: 10.5, fontWeight: '600' },
+  toolBody: { marginTop: 9, paddingTop: 9, borderTopWidth: StyleSheet.hairlineWidth, gap: 10 },
+  toolSummary: { fontSize: 12, lineHeight: 18, fontWeight: '500' },
+  toolChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  toolChip: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 6, paddingHorizontal: 7, paddingVertical: 3, maxWidth: '100%' },
+  toolChipText: { fontSize: 10.5 },
+  toolSection: { gap: 5 },
+  toolSectionHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  toolSectionTitle: { fontSize: 10, fontWeight: '700', letterSpacing: 0.6, textTransform: 'uppercase' },
+  toolCode: { maxHeight: 280, borderWidth: StyleSheet.hairlineWidth, borderRadius: 8 },
+  toolCodeContent: { padding: 9 },
+  toolCodeText: { fontSize: 11.5, lineHeight: 17, fontFamily: fonts.mono },
+  toolError: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 7,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 8,
+    padding: 9,
   },
+  toolErrorText: { flex: 1, fontSize: 11.5, lineHeight: 17 },
   error: {
     flexDirection: 'row',
     alignItems: 'center',

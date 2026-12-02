@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useAppStore } from '@/store';
 import { websocket } from '@/utils/websocket';
+import { refreshModels } from '@/rafael/models';
 
 export function useWebSocket() {
   const pairedSession = useAppStore((state) => state.pairedSession);
@@ -40,5 +41,13 @@ export function useWebSocket() {
 /** Mantém o WebSocket vivo durante todo o ciclo de vida do app. */
 export function ConnectionManager() {
   useWebSocket();
+  const connectionStatus = useAppStore((state) => state.connectionStatus);
+
+  // Aquece a lista de modelos assim que o PC conecta: quando o seletor abre,
+  // ele já mostra os modelos em vez de piscar vazio e preencher depois.
+  useEffect(() => {
+    if (connectionStatus === 'connected') void refreshModels(false);
+  }, [connectionStatus]);
+
   return null;
 }

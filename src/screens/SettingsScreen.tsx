@@ -20,6 +20,7 @@ import { ACCENT_PRESETS } from '@/theme/accents';
 import { Avatar } from '@/components/Avatar';
 import { Button, Card } from '@/components/ui';
 import { VoicePicker } from '@/components/VoicePicker';
+import { stopNarration } from '@/rafael/narrator';
 import { FISH_VOICES, voiceLabel } from '@/rafael/voices';
 import { findOrbStyle, ORB_STYLES, Orb, type OrbStyle } from '@/rafael/Orb';
 import { OrbPicker } from '@/components/OrbPicker';
@@ -405,14 +406,15 @@ export default function SettingsScreen() {
         <View style={styles.paddedRow}>
           <Text style={[styles.rowLabel, { color: colors.foreground }]}>Resposta falada</Text>
           <Text style={[styles.rowHint, { color: colors.mutedForeground }]}>
-            Resposta longa vira um resumo rápido
+            Completa, resumida ou sem voz
           </Text>
           <Chips
             options={SUMMARY_MODES}
             value={settings.rafaelSummary ?? 'auto'}
-            onChange={(value) =>
-              setSettings({ rafaelSummary: value as 'auto' | 'full' | 'off' })
-            }
+            onChange={(value) => {
+              if (value === 'off') stopNarration();
+              setSettings({ rafaelSummary: value as 'auto' | 'full' | 'off' });
+            }}
           />
         </View>
 
