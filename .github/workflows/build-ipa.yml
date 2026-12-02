@@ -38,19 +38,8 @@ jobs:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
         run: npx --yes eas-cli@27.11.0 whoami
 
-      # OTA primeiro: o app recebe a correção em minutos, sem novo IPA.
-      # O build nativo continua depois para quem ainda não tem o 1.4.0.
-      - name: Publish OTA update
-        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
-        env:
-          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-        run: |
-          npx --yes eas-cli@27.11.0 update \
-            --branch production \
-            --environment production \
-            --platform ios \
-            --message "OTA ${{ github.sha }}" \
-            --non-interactive
+      # A OTA é publicada pelo workflow ota.yml em ubuntu, em poucos minutos.
+      # Este job cuida só do IPA nativo, por isso não publica atualização.
 
       - name: Generate native iOS project (prebuild)
         run: npx expo prebuild --platform ios --clean --no-install
