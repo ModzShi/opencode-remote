@@ -65,6 +65,26 @@ async function readAsBase64(attachment: ChatAttachment): Promise<string> {
   return base64;
 }
 
+/** Devolve um File local válido, copiando content://ph:// para o cache quando preciso. */
+export async function resolveLocalFile(attachment: ChatAttachment): Promise<File> {
+  try {
+    const direct = new File(attachment.uri);
+    if (direct.exists) return direct;
+  } catch {
+    // URI do seletor pode não ser um caminho que a API nova abre direto.
+  }
+
+  if (!/^(content|ph):/i.test(attachment.uri) || !LegacyFileSystem.cacheDirectory) {
+    throw new Error(`Não consegui abrir ${attachment.name}`);
+  }
+  const ext = attachment.name.split('.').pop()?.replace(/[^a-z0-9]/gi, '') || 'bin';
+  const dest = `${LegacyFileSystem.cacheDirectory}opencode-${Date.now()}-${attachment.id.replace(/[^a-z0-9]/gi, '')}.${ext}`;
+  await LegacyFileSystem.copyAsync({ from: attachment.uri, to: dest });
+  const copied = new File(dest);
+  if (!copied.exists) throw new Error(`Não consegui abrir ${attachment.name}`);
+  return copied;
+}
+
 /** Lê o arquivo e monta o data: URL que o PC consegue abrir. */
 export async function toPromptFile(attachment: ChatAttachment): Promise<PromptFile> {
   if (attachment.size > MAX_ATTACHMENT_BYTES) {

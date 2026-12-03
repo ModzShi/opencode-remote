@@ -1,7 +1,10 @@
+import { UploadType } from 'expo-file-system';
 import { useAppStore } from '@/store';
 import { pushEnergy } from '@/rafael/signal';
+import { guessMimeType, resolveLocalFile, toPromptFile } from '@/utils/attachments';
 import {
   AgentOption,
+  ChatAttachment,
   ConfigEntry,
   MessagePart,
   ModelOption,
@@ -1117,14 +1120,128 @@ class OpenCodeSSE {
   }
 
   /**
+   * Sobe os arquivos direto do armazenamento do celular para o PC usando
+   * upload binário nativo (sem base64 gigante na memória). Devolve refs
+   * media:<hash> prontas para o prompt, ou null se o servidor não aceitar.
+   */
+  async uploadAttachments(
+    attachments: ChatAttachment[],
+    sessionId: string
+  ): Promise<PromptFile[] | null> {
+    if (!sessionId || attachments.length === 0) return null;
+    const auth = this.pairedSession ? getAuthInfo(this.pairedSession) : null;
+    if (!auth) return null;
+
+    const uploaded = await Promise.all(
+      attachments.map(async (attachment): Promise<PromptFile | null> => {
+        try {
+          const file = await resolveLocalFile(attachment);
+          const mime = attachment.mimeType || guessMimeType(attachment.name);
+          const query = new URLSearchParams({
+            sessionID: sessionId,
+            name: attachment.name || 'anexo',
+          });
+          const response = await file.upload(
+            `${auth.baseUrl}/api/experimental/blob?${query.toString()}`,
+            {
+              httpMethod: 'POST',
+              uploadType: UploadType.BINARY_CONTENT,
+              sessionType: 'foreground',
+              headers: {
+                Authorization: `Basic ${auth.authToken}`,
+                'Content-Type': mime,
+              },
+              mimeType: mime,
+            }
+          );
+          if (response.status < 200 || response.status >= 300) {
+            console.error(`[opencode] upload ${attachment.name} → ${response.status}`);
+            return null;
+          }
+          const payload = JSON.parse(response.body || '{}');
+          const id = String(payload?.data?.id ?? '');
+          if (!id) return null;
+          return { uri: `media:${id}`, name: attachment.name };
+        } catch (error) {
+          console.error(`[opencode] upload ${attachment.name} falhou:`, error);
+          return null;
+        }
+      })
+    );
+    return uploaded.every((item): item is PromptFile => item !== null) ? uploaded : null;
+  }
+
+  /**
+   * Sobe o conteúdo bruto para o PC e devolve uma referência media:<hash>.
+   * É o caminho que realmente grava os bytes do celular no servidor;
+   * o data: URL fica como fallback para servidores antigos.
+   */
+  private async uploadBlobAttachment(file: PromptFile, sessionId: string): Promise<PromptFile | null> {
+    const auth = this.pairedSession ? getAuthInfo(this.pairedSession) : null;
+    if (!auth) return null;
+    const match = /^data:([^;,]+);base64,([\s\S]+)$/.exec(file.uri);
+    if (!match) return null;
+    const mime = match[1] || 'application/octet-stream';
+    const bytes = base64Bytes(match[2]);
+    if (!bytes || bytes.length === 0) return null;
+
+    const query = new URLSearchParams({
+      sessionID: sessionId,
+      name: file.name || 'anexo',
+    });
+    try {
+      const response = await fetch(`${auth.baseUrl}/api/experimental/blob?${query.toString()}`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Basic ${auth.authToken}`,
+          'Content-Type': mime,
+        },
+        // O fetch do React Native envia Uint8Array como corpo binário; a
+        // tipagem do RequestInit é que só declara string/Blob.
+        body: bytes as unknown as Blob,
+      });
+      if (!response.ok) {
+        console.error(`[opencode] upload ${file.name} → ${response.status}`);
+        return null;
+      }
+      const payload = await response.json().catch(() => null);
+      const id = String(payload?.data?.id ?? '');
+      if (!id) return null;
+      return { uri: `media:${id}`, name: file.name };
+    } catch (error) {
+      console.error(`[opencode] upload ${file.name} falhou:`, error);
+      return null;
+    }
+  }
+
+  /**
    * Send a prompt/message to a session via HTTP POST.
    * Uses /api/session/:sessionID/prompt endpoint (body: { text }).
    */
-  async sendCommand(command: string, sessionId: string, files?: PromptFile[]): Promise<boolean> {
+  async sendCommand(
+    command: string,
+    sessionId: string,
+    files?: PromptFile[],
+    attachmentSources?: ChatAttachment[]
+  ): Promise<boolean> {
     if (!sessionId) return false;
 
-    const body: Record<string, unknown> = { text: command };
-    if (files && files.length > 0) body.files = files;
+    const inlineBody: Record<string, unknown> = { text: command };
+    if (files && files.length > 0) inlineBody.files = files;
+
+    // Para anexos, primeiro grava os bytes no PC (blob). Além de tirar o base64
+    // gigante do corpo do prompt, isso garante que o arquivo exista do lado do
+    // servidor. Se o PC não tiver o endpoint, cai no envio inline.
+    let blobFiles: PromptFile[] | null = null;
+    if (files && files.length > 0) {
+      const uploaded = await Promise.all(
+        files.map((file) => this.uploadBlobAttachment(file, sessionId))
+      );
+      if (uploaded.every((item): item is PromptFile => item !== null)) blobFiles = uploaded;
+    }
+    const body: Record<string, unknown> = blobFiles
+      ? { ...inlineBody, files: blobFiles }
+      : inlineBody;
 
     let target = sessionId;
     let path = `/api/session/${target}/prompt`;
@@ -1150,6 +1267,37 @@ class OpenCodeSSE {
           body: JSON.stringify(body),
         });
         status = this.statusByPath.get(path) ?? 0;
+      }
+    }
+
+    // Se o envio com refs de blob falhou, tenta os bytes inline (servidores
+    // que ainda não aceitam media:) e, por último, o endpoint legado.
+    if (payload === null && blobFiles) {
+      payload = await this.request(`/api/session/${target}/prompt`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(inlineBody),
+      });
+      status = this.statusByPath.get(`/api/session/${target}/prompt`) ?? 0;
+    }
+
+
+    // Servidor recusou as referências media:<hash>: converte para data: URL
+    // e tenta de novo antes de cair no endpoint legado.
+    if (payload === null && files && files.length > 0 && attachmentSources?.length) {
+      const allMedia = files.every((file) => file.uri.startsWith('media:'));
+      if (allMedia) {
+        try {
+          const inline = await Promise.all(attachmentSources.map(toPromptFile));
+          payload = await this.request(`/api/session/${target}/prompt`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ...inlineBody, files: inline }),
+          });
+          status = this.statusByPath.get(`/api/session/${target}/prompt`) ?? 0;
+        } catch (error) {
+          console.error('[opencode] fallback inline do anexo falhou:', error);
+        }
       }
     }
 
@@ -1496,6 +1644,29 @@ function toPendingPermission(request: any, fallbackSessionId: string): PendingPe
 function dataUriMime(uri: string): string | null {
   const match = /^data:([^;,]+)[;,]/.exec(uri);
   return match?.[1] ? match[1] : null;
+}
+
+const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+/** Decodifica o data: URL sem depender de atob/Buffer (Hermes nem sempre tem). */
+function base64Bytes(value: string): Uint8Array | null {
+  const clean = value.replace(/[^A-Za-z0-9+/=]/g, '');
+  if (!clean || clean.length % 4 !== 0) return null;
+  const padding = clean.endsWith('==') ? 2 : clean.endsWith('=') ? 1 : 0;
+  const bytes = new Uint8Array((clean.length / 4) * 3 - padding);
+  let offset = 0;
+  for (let i = 0; i < clean.length; i += 4) {
+    const a = BASE64_ALPHABET.indexOf(clean[i]);
+    const b = BASE64_ALPHABET.indexOf(clean[i + 1]);
+    const c = clean[i + 2] === '=' ? 0 : BASE64_ALPHABET.indexOf(clean[i + 2]);
+    const d = clean[i + 3] === '=' ? 0 : BASE64_ALPHABET.indexOf(clean[i + 3]);
+    if (a < 0 || b < 0 || c < 0 || d < 0) return null;
+    const chunk = (a << 18) | (b << 12) | (c << 6) | d;
+    if (offset < bytes.length) bytes[offset++] = (chunk >> 16) & 0xff;
+    if (offset < bytes.length) bytes[offset++] = (chunk >> 8) & 0xff;
+    if (offset < bytes.length) bytes[offset++] = chunk & 0xff;
+  }
+  return bytes;
 }
 
 let modelProbe = '';

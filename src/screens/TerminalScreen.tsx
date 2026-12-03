@@ -288,7 +288,6 @@ export function TerminalScreen() {
         mediaTypes: ['images'],
         allowsMultipleSelection: false,
         quality: 0.7,
-        base64: true,
       });
       if (result.canceled || !result.assets?.[0]) return;
       const asset = result.assets[0];
@@ -298,9 +297,8 @@ export function TerminalScreen() {
         name,
         uri: asset.uri,
         mimeType: asset.mimeType ?? guessMimeType(name, 'image/jpeg'),
-        size: asset.fileSize ?? (asset.base64 ? Math.round(asset.base64.length * 0.75) : 0),
+        size: asset.fileSize ?? 0,
         kind: 'image',
-        base64: asset.base64 ?? undefined,
       });
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'Não consegui abrir a galeria');
@@ -460,7 +458,10 @@ export function TerminalScreen() {
     if (pending.length > 0) {
       setAttaching(true);
       try {
-        files = await Promise.all(pending.map(toPromptFile));
+        // Primeiro tenta subir os bytes nativos direto para o PC. Só cai no
+        // data: URL (base64 na memória) se o servidor não aceitar blob.
+        const uploaded = await websocket.uploadAttachments(pending, activeSessionId);
+        files = uploaded ?? (await Promise.all(pending.map(toPromptFile)));
       } catch (error) {
         setAttaching(false);
         haptic('error');
@@ -474,7 +475,7 @@ export function TerminalScreen() {
 
     const firstMessage = !briefed.current.has(activeSessionId);
     const command = firstMessage ? withPersona(text || 'Analise o anexo.') : text || 'Analise o anexo.';
-    const ok = await websocket.sendCommand(command, activeSessionId, files);
+    const ok = await websocket.sendCommand(command, activeSessionId, files, pending);
     if (ok && firstMessage) briefed.current.add(activeSessionId);
     if (!ok) {
       haptic('error');
