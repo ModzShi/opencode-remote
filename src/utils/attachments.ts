@@ -2,8 +2,8 @@ import { File } from 'expo-file-system';
 import * as LegacyFileSystem from 'expo-file-system/legacy';
 import type { ChatAttachment, PromptFile } from '@/types';
 
-/** O servidor aceita data: URL de até 20 MB; 12 MB de arquivo cabe com folga. */
-export const MAX_ATTACHMENT_BYTES = 12 * 1024 * 1024;
+/** O servidor aceita até 20 MB por arquivo (limite do OpenCode). */
+export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 
 const MIME_BY_EXTENSION: Record<string, string> = {
   jpg: 'image/jpeg',
@@ -91,7 +91,9 @@ export async function toPromptFile(attachment: ChatAttachment): Promise<PromptFi
     throw new Error(`${attachment.name} passa de ${formatBytes(MAX_ATTACHMENT_BYTES)}`);
   }
   const base64 = attachment.base64 ?? (await readAsBase64(attachment));
-  if (base64.length * 0.75 > MAX_ATTACHMENT_BYTES) {
+  const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
+  const decodedBytes = Math.floor((base64.length * 3) / 4) - padding;
+  if (decodedBytes > MAX_ATTACHMENT_BYTES) {
     throw new Error(`${attachment.name} é grande demais para enviar`);
   }
   return {
