@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { AppState } from 'react-native';
 import { useAppStore } from '@/store';
 import { websocket } from '@/utils/websocket';
 import { refreshModels } from '@/rafael/models';
@@ -48,6 +49,24 @@ export function ConnectionManager() {
   useEffect(() => {
     if (connectionStatus === 'connected') void refreshModels(false);
   }, [connectionStatus]);
+
+  // O iOS suspende/pausa a rede em segundo plano. Ao voltar, reata o stream
+  // e sincroniza o histórico para não perder textos que chegaram no meio.
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      if (nextState !== 'active') return;
+      const current = useAppStore.getState();
+      if (!current.pairedSession) return;
+      if (current.connectionStatus === 'connected') {
+        void websocket.fetchSessions();
+        if (current.activeSessionId) void websocket.fetchMessages(current.activeSessionId);
+        void refreshModels(false);
+      } else if (current.connectionStatus === 'disconnected' || current.connectionStatus === 'error') {
+        void websocket.connect(current.pairedSession);
+      }
+    });
+    return () => subscription.remove();
+  }, []);
 
   return null;
 }

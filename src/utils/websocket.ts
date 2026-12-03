@@ -222,6 +222,7 @@ class OpenCodeSSE {
   private pairedSession: PairingData | null = null;
   private buffer = '';
   private generation = 0;
+  private lastContentAt = new Map<string, number>();
   private pending = new Map<string, { sessionId: string; messageId: string; kind: 'text' | 'reasoning'; text: string; ordinal?: number }>();
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private statusByPath = new Map<string, number>();
@@ -420,6 +421,16 @@ class OpenCodeSSE {
     const data = message?.data ?? {};
     const sessionId: string | undefined = data.sessionID;
     const created: number = message?.created ?? Date.now();
+    const type = String(message?.type ?? '');
+
+    // Só conteúdo de verdade conta para o resync pós-envio; eventos de status
+    // (session.updated, session.idle…) não provam que o texto chegou à tela.
+    if (
+      sessionId &&
+      /^(message\.|session\.(text|reasoning|tool|step|execution|message|permission))/.test(type)
+    ) {
+      this.lastContentAt.set(sessionId, Date.now());
+    }
 
     switch (message?.type) {
       case 'server.connected':
@@ -848,23 +859,32 @@ class OpenCodeSSE {
       if (provider?.id) providerNames.set(String(provider.id), String(provider.name ?? provider.id));
     }
 
-    const defaultInfo = defaultPayload?.data;
-    const defaultId = defaultInfo?.modelID ?? defaultInfo?.id;
-    if (defaultInfo?.providerID && defaultId) {
-      defaultModel = {
-        value: `${defaultInfo.providerID}/${defaultId}`,
-        label: String(defaultInfo.name ?? defaultId),
-        provider: providerNames.get(String(defaultInfo.providerID)) ?? String(defaultInfo.providerID),
-        providerID: String(defaultInfo.providerID),
-        modelID: String(defaultId),
-        isDefault: true,
-      };
-    }
+    applyDefaultModel(defaultPayload?.data, providerNames);
 
     let models = normalizeModels(modelPayload, providerNames);
     if (models.length > 0) {
       modelProbe = `${models.length} modelos em /api/model`;
       return models;
+    }
+
+    // Se a pasta específica não expõe catálogo, tenta o catálogo global.
+    if (suffix) {
+      const [globalProviders, globalModels, globalDefault] = await Promise.all([
+        this.request('/api/provider', undefined, true),
+        this.request('/api/model', undefined, true),
+        this.request('/api/model/default', undefined, true),
+      ]);
+      for (const provider of Array.isArray(globalProviders?.data) ? globalProviders.data : []) {
+        if (provider?.id) {
+          providerNames.set(String(provider.id), String(provider.name ?? provider.id));
+        }
+      }
+      applyDefaultModel(globalDefault?.data, providerNames);
+      models = normalizeModels(globalModels, providerNames);
+      if (models.length > 0) {
+        modelProbe = `${models.length} modelos em /api/model (global)`;
+        return models;
+      }
     }
 
     for (const path of ['/api/config/providers', '/api/config', '/api/provider']) {
@@ -1106,13 +1126,53 @@ class OpenCodeSSE {
     const body: Record<string, unknown> = { text: command };
     if (files && files.length > 0) body.files = files;
 
-    const payload = await this.request(`/api/session/${sessionId}/prompt`, {
+    let target = sessionId;
+    let path = `/api/session/${target}/prompt`;
+    let payload = await this.request(path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
+    let status = this.statusByPath.get(path) ?? 0;
 
-    return payload !== null;
+    // Sessão apagada/reiniciada no PC: busca a lista atual e reenvia uma vez
+    // para a sessão válida mais recente (ou cria uma nova se não houver).
+    if (payload === null && (status === 404 || status === 410)) {
+      await this.fetchSessions();
+      let nextId = useAppStore.getState().activeSessionId;
+      if (!nextId) nextId = await this.createSession();
+      if (nextId && nextId !== target) {
+        target = nextId;
+        path = `/api/session/${target}/prompt`;
+        payload = await this.request(path, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        status = this.statusByPath.get(path) ?? 0;
+      }
+    }
+
+    // Compatibilidade com servidores que só têm o endpoint legado.
+    if (payload === null && (status === 404 || status === 405)) {
+      payload = await this.request(`/api/session/${target}/message`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ parts: [{ type: 'text', text: command }] }),
+      });
+    }
+
+    if (payload === null) return false;
+
+    // Se o SSE ficar mudo, busca o histórico para o texto não desaparecer.
+    const sentAt = Date.now();
+    const resync = () => {
+      if ((this.lastContentAt.get(target) ?? 0) >= sentAt) return;
+      void this.fetchMessages(target);
+    };
+    setTimeout(resync, 1400);
+    setTimeout(resync, 4200);
+    return true;
   }
 
   /**
@@ -1433,6 +1493,19 @@ export function getModelProbe(): string {
 /** Modelo padrão do servidor (para voltar ao padrão sem adivinhar). */
 export function getDefaultModel(): ModelOption | null {
   return defaultModel;
+}
+
+function applyDefaultModel(info: any, providerNames: Map<string, string>) {
+  const defaultId = info?.modelID ?? info?.id;
+  if (!info?.providerID || !defaultId) return;
+  defaultModel = {
+    value: `${info.providerID}/${defaultId}`,
+    label: String(info.name ?? defaultId),
+    provider: providerNames.get(String(info.providerID)) ?? String(info.providerID),
+    providerID: String(info.providerID),
+    modelID: String(defaultId),
+    isDefault: true,
+  };
 }
 
 /** Aceita /api/model (Model.Info[]), /api/provider e /api/config/providers. */
