@@ -288,6 +288,7 @@ export function TerminalScreen() {
         mediaTypes: ['images'],
         allowsMultipleSelection: false,
         quality: 0.7,
+        base64: true,
       });
       if (result.canceled || !result.assets?.[0]) return;
       const asset = result.assets[0];
@@ -297,11 +298,12 @@ export function TerminalScreen() {
         name,
         uri: asset.uri,
         mimeType: asset.mimeType ?? guessMimeType(name, 'image/jpeg'),
-        size: asset.fileSize ?? 0,
+        size: asset.fileSize ?? (asset.base64 ? Math.round(asset.base64.length * 0.75) : 0),
         kind: 'image',
+        base64: asset.base64 ?? undefined,
       });
-    } catch {
-      setNotice('Não consegui abrir a galeria');
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Não consegui abrir a galeria');
     }
   }, [addAttachment]);
 
@@ -322,8 +324,8 @@ export function TerminalScreen() {
         size: asset.size ?? 0,
         kind: 'file',
       });
-    } catch {
-      setNotice('Não consegui abrir os documentos');
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Não consegui abrir os documentos');
     }
   }, [addAttachment]);
 

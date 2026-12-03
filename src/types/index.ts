@@ -25,6 +25,8 @@ export interface ChatAttachment {
   mimeType: string;
   size: number;
   kind: 'image' | 'file';
+  /** Quando o seletor já entrega o conteúdo, evita reler um URI temporário. */
+  base64?: string;
 }
 
 /** Arquivo no formato que o /prompt aceita. */

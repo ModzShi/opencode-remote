@@ -1153,12 +1153,23 @@ class OpenCodeSSE {
       }
     }
 
-    // Compatibilidade com servidores que só têm o endpoint legado.
-    if (payload === null && (status === 404 || status === 405)) {
+    // Compatibilidade com servidores antigos: o endpoint /message recebe
+    // `parts`. Inclui os anexos — antes o fallback mandava só o texto, e os
+    // arquivos escolhidos no celular nunca chegavam ao PC.
+    if (payload === null && (status === 404 || status === 405 || (status === 400 && files && files.length > 0))) {
+      const parts: Record<string, unknown>[] = [{ type: 'text', text: command }];
+      for (const file of files ?? []) {
+        parts.push({
+          type: 'file',
+          mime: dataUriMime(file.uri) ?? 'application/octet-stream',
+          url: file.uri,
+          filename: file.name,
+        });
+      }
       payload = await this.request(`/api/session/${target}/message`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ parts: [{ type: 'text', text: command }] }),
+        body: JSON.stringify({ parts }),
       });
     }
 
@@ -1480,6 +1491,11 @@ function toPendingPermission(request: any, fallbackSessionId: string): PendingPe
     message: typeof request.message === 'string' ? request.message : undefined,
     save: Array.isArray(request.save) ? request.save.map((item: any) => prettyValue(item)) : undefined,
   };
+}
+
+function dataUriMime(uri: string): string | null {
+  const match = /^data:([^;,]+)[;,]/.exec(uri);
+  return match?.[1] ? match[1] : null;
 }
 
 let modelProbe = '';

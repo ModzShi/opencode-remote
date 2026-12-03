@@ -1,4 +1,5 @@
 import { File } from 'expo-file-system';
+import * as LegacyFileSystem from 'expo-file-system/legacy';
 import type { ChatAttachment, PromptFile } from '@/types';
 
 /** O servidor aceita data: URL de até 20 MB; 12 MB de arquivo cabe com folga. */
@@ -37,12 +38,39 @@ export function formatBytes(bytes?: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+async function readAsBase64(attachment: ChatAttachment): Promise<string> {
+  try {
+    const base64 = await new File(attachment.uri).base64();
+    if (base64) return base64;
+  } catch {
+    // O seletor do iOS pode devolver um URI temporário que a API nova não
+    // abre. O fallback antigo copia para o cache e lê de forma confiável.
+  }
+
+  let path = attachment.uri;
+  if (/^(content|ph):/i.test(path)) {
+    if (!LegacyFileSystem.cacheDirectory) {
+      throw new Error(`Não consegui abrir ${attachment.name}`);
+    }
+    const ext = attachment.name.split('.').pop()?.replace(/[^a-z0-9]/gi, '') || 'bin';
+    const dest = `${LegacyFileSystem.cacheDirectory}opencode-${Date.now()}-${attachment.id.replace(/[^a-z0-9]/gi, '')}.${ext}`;
+    await LegacyFileSystem.copyAsync({ from: path, to: dest });
+    path = dest;
+  }
+
+  const base64 = await LegacyFileSystem.readAsStringAsync(path, {
+    encoding: LegacyFileSystem.EncodingType.Base64,
+  });
+  if (!base64) throw new Error(`Não consegui ler ${attachment.name}`);
+  return base64;
+}
+
 /** Lê o arquivo e monta o data: URL que o PC consegue abrir. */
 export async function toPromptFile(attachment: ChatAttachment): Promise<PromptFile> {
   if (attachment.size > MAX_ATTACHMENT_BYTES) {
     throw new Error(`${attachment.name} passa de ${formatBytes(MAX_ATTACHMENT_BYTES)}`);
   }
-  const base64 = await new File(attachment.uri).base64();
+  const base64 = attachment.base64 ?? (await readAsBase64(attachment));
   if (base64.length * 0.75 > MAX_ATTACHMENT_BYTES) {
     throw new Error(`${attachment.name} é grande demais para enviar`);
   }
