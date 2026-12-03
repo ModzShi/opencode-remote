@@ -24,7 +24,7 @@ import Svg, { Defs, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { ArrowDown, ChevronDown, Cpu, Download, Plus, QrCode, RefreshCw, Sparkles, Square } from 'lucide-react-native';
 import { useTheme } from '@/hooks/useTheme';
 import { useAppStore } from '@/store';
-import { websocket } from '@/utils/websocket';
+import { getLastSendError, websocket } from '@/utils/websocket';
 import { haptic } from '@/utils/haptics';
 import { basename, formatCount } from '@/utils/format';
 import { checkForUpdate } from '@/utils/updates';
@@ -481,7 +481,7 @@ export function TerminalScreen() {
       haptic('error');
       setDraft(text);
       setAttachments(pending);
-      setNotice('Não foi possível enviar. Verifique a conexão com o PC.');
+      setNotice(getLastSendError() ?? 'Não foi possível enviar. Verifique a conexão com o PC.');
     }
   }, [draft, attachments, activeSessionId]);
 

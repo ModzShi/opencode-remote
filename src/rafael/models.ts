@@ -6,7 +6,6 @@ import type { ModelOption } from '@/types';
 let cache: ModelOption[] = [];
 let loading: Promise<ModelOption[]> | null = null;
 let probe = '';
-let ensuringSessions: Promise<void> | null = null;
 const listeners = new Set<(models: ModelOption[]) => void>();
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -31,40 +30,25 @@ export function subscribeModels(listener: (models: ModelOption[]) => void): () =
 }
 
 /**
- * A lista de modelos depende da pasta da sessão ativa. Na primeira conexão o
- * app abre o stream antes de receber as sessões; sem esperar essa etapa,
- * /api/model respondia vazio e a lista ficava em branco até reiniciar.
+ * O catálogo é global: o modelo escolhido continua valendo para a sessão.
+ * Uma única passada resolve — o catálogo global já vem em paralelo dentro de
+ * fetchModels, sem repetir uma pasta inválida nem travar a lista por segundos.
  */
-async function ensureSessionsLoaded(): Promise<void> {
-  const state = useAppStore.getState();
-  if (state.sessions.length > 0 && state.activeSessionId) return;
-  if (!ensuringSessions) {
-    ensuringSessions = websocket
-      .fetchSessions()
-      .catch(() => undefined)
-      .finally(() => {
-        ensuringSessions = null;
-      });
-  }
-  await ensuringSessions;
-}
-
 export function refreshModels(force = false): Promise<ModelOption[]> {
   if (!force && cache.length > 0) return Promise.resolve(cache);
   if (loading) return loading;
   loading = (async () => {
-    // Duas tentativas cobrem o intervalo em que o PC ainda está subindo a
-    // sessão ativa. Só força a espera quando a lista está mesmo vazia.
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      await ensureSessionsLoaded();
-      const models = await websocket.fetchModels();
+    let models = await websocket.fetchModels();
+    probe = serverModelProbe();
+
+    // Só repete quando nada veio: cobre o PC terminando de subir.
+    if (models.length === 0) {
+      await sleep(900);
+      models = await websocket.fetchModels();
       probe = serverModelProbe();
-      if (models.length > 0) {
-        cache = models;
-        break;
-      }
-      if (attempt < 2) await sleep(1200 * (attempt + 1));
     }
+
+    if (models.length > 0) cache = models;
     listeners.forEach((listener) => listener(cache));
     return cache;
   })()

@@ -37,6 +37,41 @@ type MessageHandler = (message: any) => void;
 const MAX_RECONNECT_ATTEMPTS = 5;
 const RECONNECT_BASE_DELAY = 1000;
 const CONNECT_TIMEOUT = 15000;
+/** Toda chamada HTTP tem prazo: sem isso um fetch pendurado travava a lista. */
+const REQUEST_TIMEOUT = 12000;
+const SEND_TIMEOUT = 30000;
+
+/** Última falha de envio, para a tela mostrar o motivo real ao usuário. */
+let lastSendError: string | null = null;
+
+/** Pastas que o PC recusou (sessão apagada/renomeada): não insistir nelas. */
+const deadLocations = new Set<string>();
+
+export function getLastSendError(): string | null {
+  return lastSendError;
+}
+
+export function clearLastSendError(): void {
+  lastSendError = null;
+}
+
+function httpErrorDetail(status: number, detail: string): string {
+  const body = detail.trim();
+  if (status === 401) return 'O PC recusou a autenticação. Pareie o app de novo.';
+  if (status === 404) {
+    if (/SessionNotFound|not found/i.test(body)) return 'A sessão foi apagada no PC.';
+    if (/LocationNotFound|directory/i.test(body)) return 'A pasta dessa sessão não existe mais no PC.';
+    return 'O PC não encontrou essa sessão.';
+  }
+  if (status === 400) {
+    const missing = body.match(/Missing key[^\n]*\["([^"]+)"\]/);
+    if (missing) return `O PC recusou a mensagem: faltou o campo "${missing[1]}".`;
+    return 'O PC recusou a mensagem enviada.';
+  }
+  if (status === 413) return 'O anexo é grande demais para o PC.';
+  if (status >= 500) return `O OpenCode do PC falhou (HTTP ${status}).`;
+  return `O PC respondeu HTTP ${status}.`;
+}
 
 function refValue(ref: any): string | undefined {
   const id = String(ref?.id ?? '');
@@ -229,6 +264,7 @@ class OpenCodeSSE {
   private pending = new Map<string, { sessionId: string; messageId: string; kind: 'text' | 'reasoning'; text: string; ordinal?: number }>();
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private statusByPath = new Map<string, number>();
+  private lastErrorBody = '';
 
   /**
    * Conecta ao servidor opencode.
@@ -241,6 +277,8 @@ class OpenCodeSSE {
     this.generation += 1;
     const generation = this.generation;
     this.pairedSession = pairingData;
+    // O servidor pode ter voltado com as pastas antigas corrigidas.
+    deadLocations.clear();
     this.reconnectAttempts = 0;
 
     const store = useAppStore.getState();
@@ -803,13 +841,23 @@ class OpenCodeSSE {
     }, delay);
   }
 
-  private async request(path: string, init?: RequestInit, quiet = false): Promise<any | null> {
+  private async request(
+    path: string,
+    init?: RequestInit,
+    quiet = false,
+    timeoutMs = REQUEST_TIMEOUT
+  ): Promise<any | null> {
     const auth = this.pairedSession ? getAuthInfo(this.pairedSession) : null;
     if (!auth) return null;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    this.lastErrorBody = '';
 
     try {
       const response = await fetch(`${auth.baseUrl}${path}`, {
         ...init,
+        signal: controller.signal,
         headers: {
           ...(init?.headers as Record<string, string> | undefined),
           Authorization: `Basic ${auth.authToken}`,
@@ -819,6 +867,7 @@ class OpenCodeSSE {
       this.statusByPath.set(path, response.status);
       if (!response.ok) {
         const detail = await response.text().catch(() => '');
+        this.lastErrorBody = detail;
         if (!quiet) {
           console.error(`[opencode] ${init?.method ?? 'GET'} ${path} → ${response.status}`, detail.slice(0, 200));
         }
@@ -834,11 +883,32 @@ class OpenCodeSSE {
         return {};
       }
     } catch (error) {
-      console.error(`[opencode] ${init?.method ?? 'GET'} ${path} falhou:`, error);
+      const message = error instanceof Error ? error.message : String(error);
+      const aborted = controller.signal.aborted || /abort/i.test(message);
+      console.error(
+        `[opencode] ${init?.method ?? 'GET'} ${path} falhou:`,
+        aborted ? `tempo esgotado (${timeoutMs}ms)` : error
+      );
+      this.statusByPath.set(path, 0);
       return null;
+    } finally {
+      clearTimeout(timer);
     }
   }
 
+  /** Envia o prompt para uma sessão específica com prazo maior. */
+  private async postPrompt(target: string, body: Record<string, unknown>): Promise<any | null> {
+    return this.request(
+      `/api/session/${target}/prompt`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+      false,
+      SEND_TIMEOUT
+    );
+  }
 
   /**
    * Lista os modelos que o OpenCode do PC tem.
@@ -849,57 +919,69 @@ class OpenCodeSSE {
   async fetchModels(): Promise<ModelOption[]> {
     const state = useAppStore.getState();
     const directory = state.sessions.find((item) => item.id === state.activeSessionId)?.workingDirectory ?? '';
-    const suffix = directory ? `?location[directory]=${encodeURIComponent(directory)}` : '';
+    const usable = Boolean(directory) && !deadLocations.has(directory);
+    const suffix = usable ? `?location[directory]=${encodeURIComponent(directory)}` : '';
 
-    const [providerPayload, modelPayload, defaultPayload] = await Promise.all([
-      this.request(`/api/provider${suffix}`, undefined, true),
-      this.request(`/api/model${suffix}`, undefined, true),
-      this.request(`/api/model/default${suffix}`, undefined, true),
-    ]);
-
-    const providerNames = new Map<string, string>();
-    for (const provider of Array.isArray(providerPayload?.data) ? providerPayload.data : []) {
-      if (provider?.id) providerNames.set(String(provider.id), String(provider.name ?? provider.id));
+    // Catálogo da pasta da sessão e catálogo global em paralelo. Antes o
+    // global só vinha depois de três tentativas na pasta: uma pasta apagada
+    // no PC (404) deixava a lista vazia e o app travado por segundos.
+    const requests: Promise<any>[] = [
+      this.request('/api/provider', undefined, true),
+      this.request('/api/model', undefined, true),
+      this.request('/api/model/default', undefined, true),
+    ];
+    if (suffix) {
+      requests.push(
+        this.request(`/api/provider${suffix}`, undefined, true),
+        this.request(`/api/model${suffix}`, undefined, true),
+        this.request(`/api/model/default${suffix}`, undefined, true)
+      );
     }
 
-    applyDefaultModel(defaultPayload?.data, providerNames);
+    const [globalProviders, globalModels, globalDefault, scopedProviders, scopedModels, scopedDefault] =
+      await Promise.all(requests);
 
-    let models = normalizeModels(modelPayload, providerNames);
+    const providerNames = new Map<string, string>();
+    for (const payload of [globalProviders, scopedProviders]) {
+      for (const provider of Array.isArray(payload?.data) ? payload.data : []) {
+        if (provider?.id) providerNames.set(String(provider.id), String(provider.name ?? provider.id));
+      }
+    }
+
+    const scopedStatus = suffix ? this.statusByPath.get(`/api/model${suffix}`) ?? 0 : 0;
+    if (suffix && (scopedStatus === 404 || scopedStatus === 410)) deadLocations.add(directory);
+
+    const scoped = normalizeModels(scopedModels, providerNames);
+    applyDefaultModel(scoped.length > 0 ? scopedDefault?.data : globalDefault?.data, providerNames);
+
+    let models = mergeModels(scoped, normalizeModels(globalModels, providerNames));
     if (models.length > 0) {
-      modelProbe = `${models.length} modelos em /api/model`;
+      modelProbe = scoped.length > 0
+        ? `${models.length} modelos em /api/model (${directory})`
+        : `${models.length} modelos em /api/model (global)`;
       return models;
     }
 
-    // Se a pasta específica não expõe catálogo, tenta o catálogo global.
-    if (suffix) {
-      const [globalProviders, globalModels, globalDefault] = await Promise.all([
-        this.request('/api/provider', undefined, true),
-        this.request('/api/model', undefined, true),
-        this.request('/api/model/default', undefined, true),
+    // Servidores antigos publicam o catálogo dentro da config.
+    for (const path of ['/api/config/providers', '/api/config']) {
+      const [scopedPayload, globalPayload] = await Promise.all([
+        suffix ? this.request(`${path}${suffix}`, undefined, true) : Promise.resolve(null),
+        this.request(path, undefined, true),
       ]);
-      for (const provider of Array.isArray(globalProviders?.data) ? globalProviders.data : []) {
-        if (provider?.id) {
-          providerNames.set(String(provider.id), String(provider.name ?? provider.id));
-        }
-      }
-      applyDefaultModel(globalDefault?.data, providerNames);
-      models = normalizeModels(globalModels, providerNames);
-      if (models.length > 0) {
-        modelProbe = `${models.length} modelos em /api/model (global)`;
-        return models;
-      }
-    }
-
-    for (const path of ['/api/config/providers', '/api/config', '/api/provider']) {
-      const payload = await this.request(`${path}${suffix}`, undefined, true);
-      models = normalizeModels(payload, providerNames);
+      models = mergeModels(
+        normalizeModels(scopedPayload, providerNames),
+        normalizeModels(globalPayload, providerNames)
+      );
       if (models.length > 0) {
         modelProbe = `${models.length} modelos em ${path}`;
         return models;
       }
     }
 
-    modelProbe = [`/api/model → ${this.statusByPath.get(`/api/model${suffix}`) ?? 0}`, `/api/provider → ${this.statusByPath.get(`/api/provider${suffix}`) ?? 0}`].join(' · ');
+    modelProbe = [
+      `/api/model → ${this.statusByPath.get(`/api/model${suffix}`) ?? this.statusByPath.get('/api/model') ?? 0}`,
+      `/api/provider → ${this.statusByPath.get(`/api/provider${suffix}`) ?? this.statusByPath.get('/api/provider') ?? 0}`,
+    ].join(' · ');
     return [];
   }
   /** Lista as sessões do servidor e ativa a mais recente. */
@@ -1226,7 +1308,10 @@ class OpenCodeSSE {
   ): Promise<boolean> {
     if (!sessionId) return false;
 
-    const inlineBody: Record<string, unknown> = { text: command };
+    const text = typeof command === 'string' ? command : '';
+    lastSendError = null;
+
+    const inlineBody: Record<string, unknown> = { text };
     if (files && files.length > 0) inlineBody.files = files;
 
     // Para anexos, primeiro grava os bytes no PC (blob). Além de tirar o base64
@@ -1244,43 +1329,61 @@ class OpenCodeSSE {
       : inlineBody;
 
     let target = sessionId;
-    let path = `/api/session/${target}/prompt`;
-    let payload = await this.request(path, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    let status = this.statusByPath.get(path) ?? 0;
+    let payload = await this.postPrompt(target, body);
+    let status = this.statusByPath.get(`/api/session/${target}/prompt`) ?? 0;
 
-    // Sessão apagada/reiniciada no PC: busca a lista atual e reenvia uma vez
-    // para a sessão válida mais recente (ou cria uma nova se não houver).
+    // Sessão apagada/reiniciada no PC: uma segunda tentativa na mesma sessão
+    // e, se continuar 404/410, reenvia para outra sessão válida ou cria uma.
     if (payload === null && (status === 404 || status === 410)) {
+      payload = await this.postPrompt(target, body);
+      status = this.statusByPath.get(`/api/session/${target}/prompt`) ?? 0;
+    }
+
+    if (payload === null && (status === 404 || status === 410)) {
+      const previous = target;
       await this.fetchSessions();
-      let nextId = useAppStore.getState().activeSessionId;
-      if (!nextId) nextId = await this.createSession();
-      if (nextId && nextId !== target) {
-        target = nextId;
-        path = `/api/session/${target}/prompt`;
-        payload = await this.request(path, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-        });
-        status = this.statusByPath.get(path) ?? 0;
+      const store = useAppStore.getState();
+      let nextId = store.activeSessionId;
+      if (!nextId || nextId === previous) {
+        nextId = store.sessions.find((session) => session.id !== previous)?.id ?? null;
       }
+      if (nextId === previous) nextId = null;
+      if (!nextId) nextId = await this.createSession();
+      if (!nextId) {
+        lastSendError = 'A sessão atual foi apagada no PC e não consegui criar outra.';
+        return false;
+      }
+
+      target = nextId;
+
+      // Refs media: só valem para a sessão antiga — reenvia os bytes inline.
+      let switchedBody: Record<string, unknown> = { text };
+      if (files && files.length > 0 && attachmentSources?.length) {
+        try {
+          switchedBody = { ...inlineBody, files: await Promise.all(attachmentSources.map(toPromptFile)) };
+        } catch (error) {
+          console.error('[opencode] anexo inline ao trocar de sessão falhou:', error);
+        }
+      }
+
+      payload = await this.postPrompt(target, switchedBody);
+      status = this.statusByPath.get(`/api/session/${target}/prompt`) ?? 0;
+      if (payload === null) {
+        payload = await this.postPrompt(target, switchedBody);
+        status = this.statusByPath.get(`/api/session/${target}/prompt`) ?? 0;
+      }
+
+      const app = useAppStore.getState();
+      app.setActiveSession(target);
+      void this.fetchMessages(target);
     }
 
     // Se o envio com refs de blob falhou, tenta os bytes inline (servidores
     // que ainda não aceitam media:) e, por último, o endpoint legado.
     if (payload === null && blobFiles) {
-      payload = await this.request(`/api/session/${target}/prompt`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(inlineBody),
-      });
+      payload = await this.postPrompt(target, inlineBody);
       status = this.statusByPath.get(`/api/session/${target}/prompt`) ?? 0;
     }
-
 
     // Servidor recusou as referências media:<hash>: converte para data: URL
     // e tenta de novo antes de cair no endpoint legado.
@@ -1289,11 +1392,7 @@ class OpenCodeSSE {
       if (allMedia) {
         try {
           const inline = await Promise.all(attachmentSources.map(toPromptFile));
-          payload = await this.request(`/api/session/${target}/prompt`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ...inlineBody, files: inline }),
-          });
+          payload = await this.postPrompt(target, { ...inlineBody, files: inline });
           status = this.statusByPath.get(`/api/session/${target}/prompt`) ?? 0;
         } catch (error) {
           console.error('[opencode] fallback inline do anexo falhou:', error);
@@ -1301,11 +1400,20 @@ class OpenCodeSSE {
       }
     }
 
+    // Último recurso: o texto sozinho não pode se perder por causa do anexo.
+    if (payload === null && status === 400 && files && files.length > 0) {
+      payload = await this.postPrompt(target, { text });
+      status = this.statusByPath.get(`/api/session/${target}/prompt`) ?? 0;
+    }
+
     // Compatibilidade com servidores antigos: o endpoint /message recebe
     // `parts`. Inclui os anexos — antes o fallback mandava só o texto, e os
     // arquivos escolhidos no celular nunca chegavam ao PC.
-    if (payload === null && (status === 404 || status === 405 || (status === 400 && files && files.length > 0))) {
-      const parts: Record<string, unknown>[] = [{ type: 'text', text: command }];
+    if (
+      payload === null &&
+      (status === 404 || status === 405 || (status === 400 && files && files.length > 0))
+    ) {
+      const parts: Record<string, unknown>[] = [{ type: 'text', text }];
       for (const file of files ?? []) {
         parts.push({
           type: 'file',
@@ -1319,9 +1427,18 @@ class OpenCodeSSE {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ parts }),
       });
+      status = this.statusByPath.get(`/api/session/${target}/message`) ?? 0;
     }
 
-    if (payload === null) return false;
+    if (payload === null) {
+      lastSendError =
+        status === 0
+          ? 'O PC não respondeu a tempo. Verifique se o OpenCode está aberto.'
+          : httpErrorDetail(status, this.lastErrorBody);
+      return false;
+    }
+
+    lastSendError = null;
 
     // Se o SSE ficar mudo, busca o histórico para o texto não desaparecer.
     const sentAt = Date.now();
@@ -1793,4 +1910,19 @@ function normalizeModels(payload: any, providerNames?: Map<string, string>): Mod
 
   return out.sort((a, b) => a.provider.localeCompare(b.provider) || a.label.localeCompare(b.label));
 }
+
+/** Junta catálogos sem duplicar; o primeiro da lista tem prioridade. */
+function mergeModels(...lists: ModelOption[][]): ModelOption[] {
+  const seen = new Set<string>();
+  const merged: ModelOption[] = [];
+  for (const list of lists) {
+    for (const model of list) {
+      if (seen.has(model.value)) continue;
+      seen.add(model.value);
+      merged.push(model);
+    }
+  }
+  return merged;
+}
+
 export const websocket = new OpenCodeSSE();

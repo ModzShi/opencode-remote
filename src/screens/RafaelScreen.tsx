@@ -17,7 +17,7 @@ import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowUp, ChevronDown, Keyboard as KeyboardIcon, ShieldAlert, Sparkles, Square, X } from 'lucide-react-native';
 import { useAppStore } from '@/store';
-import { websocket } from '@/utils/websocket';
+import { getLastSendError, websocket } from '@/utils/websocket';
 import { haptic } from '@/utils/haptics';
 import { Orb, findOrbStyle, type OrbState } from '@/rafael/Orb';
 import { getDefaultModel, getModelProbe, refreshModels, useModels } from '@/rafael/models';
@@ -580,7 +580,7 @@ export function RafaelScreen() {
       setSending(false);
       if (!ok) {
         haptic('error');
-        setNotice('Não consegui enviar. Verifique a conexão.');
+        setNotice(getLastSendError() ?? 'Não consegui enviar. Verifique a conexão.');
         setDraft(text);
         setWriting(true);
       } else {
