@@ -36,7 +36,8 @@ export function subscribeModels(listener: (models: ModelOption[]) => void): () =
  * /api/model respondia vazio e a lista ficava em branco até reiniciar.
  */
 async function ensureSessionsLoaded(): Promise<void> {
-  if (useAppStore.getState().sessions.length > 0) return;
+  const state = useAppStore.getState();
+  if (state.sessions.length > 0 && state.activeSessionId) return;
   if (!ensuringSessions) {
     ensuringSessions = websocket
       .fetchSessions()
