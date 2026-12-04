@@ -139,6 +139,17 @@ export function LibraryScreen() {
     );
   }, [agents, query]);
 
+  const filteredPlugins = useMemo(() => {
+    const term = query.trim().toLowerCase();
+    if (!term) return plugins;
+    return plugins.filter((plugin) =>
+      [plugin.source, plugin.description ?? '', plugin.state, ...plugin.features]
+        .join(' ')
+        .toLowerCase()
+        .includes(term)
+    );
+  }, [plugins, query]);
+
   const filteredCatalog = useMemo(() => {
     const term = query.trim().toLowerCase();
     return CATALOG.filter((item) => {
@@ -302,8 +313,7 @@ export function LibraryScreen() {
         })}
       </View>
 
-      {segment !== 'plugins' ? (
-        <View style={[styles.search, { backgroundColor: colors.muted, borderColor: colors.border }]}>
+      <View style={[styles.search, { backgroundColor: colors.muted, borderColor: colors.border }]}>
           <Search size={15} color={colors.mutedForeground} />
           <TextInput
             value={query}
@@ -313,7 +323,9 @@ export function LibraryScreen() {
                 ? 'Buscar skill…'
                 : segment === 'agents'
                   ? 'Buscar subagente…'
-                  : 'Buscar no catálogo…'
+                  : segment === 'plugins'
+                    ? 'Buscar plugin…'
+                    : 'Buscar no catálogo…'
             }
             placeholderTextColor={colors.mutedForeground}
             style={[styles.searchInput, { color: colors.foreground }]}
@@ -325,8 +337,7 @@ export function LibraryScreen() {
               <X size={14} color={colors.mutedForeground} />
             </Pressable>
           ) : null}
-        </View>
-      ) : null}
+      </View>
 
       <ScrollView
         style={{ flex: 1 }}
@@ -388,7 +399,7 @@ export function LibraryScreen() {
 
         {segment === 'plugins' ? (
           <View style={styles.list}>
-            {plugins.map((plugin, index) => (
+            {filteredPlugins.map((plugin, index) => (
               <View
                 key={plugin.id ?? `${plugin.source}-${index}`}
                 style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}
@@ -420,7 +431,7 @@ export function LibraryScreen() {
                 </View>
               </View>
             ))}
-            {!loading && plugins.length === 0 ? (
+            {!loading && filteredPlugins.length === 0 ? (
               <Empty
                 icon={Puzzle}
                 title="Nenhum plugin instalado"

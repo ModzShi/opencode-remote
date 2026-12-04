@@ -1,6 +1,15 @@
-import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { ArrowLeft, Check, ChevronRight, RefreshCw } from 'lucide-react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { ArrowLeft, Check, ChevronRight, RefreshCw, Search, X } from 'lucide-react-native';
 import { useTheme } from '@/hooks/useTheme';
 import type { AgentOption, ModelOption } from '@/types';
 import { splitModelRef } from '@/utils/models';
@@ -21,6 +30,10 @@ interface ModelSheetProps {
   onClose: () => void;
 }
 
+function normalize(value: string): string {
+  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
 export function ModelSheet({
   visible,
   selected,
@@ -37,15 +50,30 @@ export function ModelSheet({
 }: ModelSheetProps) {
   const { colors } = useTheme();
   const [variantFor, setVariantFor] = useState<ModelOption | null>(null);
+  const [query, setQuery] = useState('');
   const { base: selectedBase, variant: selectedVariant } = splitModelRef(selected);
 
   useEffect(() => {
     if (visible) return;
-    const timer = setTimeout(() => setVariantFor(null), 0);
+    const timer = setTimeout(() => {
+      setVariantFor(null);
+      setQuery('');
+    }, 0);
     return () => clearTimeout(timer);
   }, [visible]);
 
-  const providers = Array.from(new Set(models.map((model) => model.provider)));
+  const visibleModels = useMemo(() => {
+    const terms = normalize(query).split(/\s+/).filter(Boolean);
+    if (terms.length === 0) return models;
+    return models.filter((model) => {
+      const haystack = normalize(
+        [model.label, model.value, model.provider, ...(model.variants ?? [])].join(' ')
+      );
+      return terms.every((term) => haystack.includes(term));
+    });
+  }, [models, query]);
+
+  const providers = Array.from(new Set(visibleModels.map((model) => model.provider)));
 
   const pick = (model: ModelOption) => {
     if (model.variants && model.variants.length > 0) {
@@ -96,6 +124,27 @@ export function ModelSheet({
               </Pressable>
             )}
           </View>
+
+          {!variantFor ? (
+            <View style={[styles.search, { backgroundColor: colors.muted, borderColor: colors.border }]}>
+              <Search size={15} color={colors.mutedForeground} />
+              <TextInput
+                value={query}
+                onChangeText={setQuery}
+                placeholder="Buscar modelo por nome, provedor ou variante…"
+                placeholderTextColor={colors.mutedForeground}
+                style={[styles.searchInput, { color: colors.foreground }]}
+                autoCapitalize="none"
+                autoCorrect={false}
+                returnKeyType="search"
+              />
+              {query ? (
+                <Pressable onPress={() => setQuery('')} hitSlop={8}>
+                  <X size={14} color={colors.mutedForeground} />
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
 
           <ScrollView style={styles.list} showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
             {variantFor ? (
@@ -155,6 +204,14 @@ export function ModelSheet({
                   {selected ? null : <Check size={18} color={colors.primary} strokeWidth={2.6} />}
                 </Pressable>
 
+                {models.length > 0 && visibleModels.length === 0 ? (
+                  <View style={styles.emptyBox}>
+                    <Text style={[styles.empty, { color: colors.mutedForeground }]}>
+                      Nenhum modelo combina com “{query.trim()}”. Tente outro termo.
+                    </Text>
+                  </View>
+                ) : null}
+
                 {models.length === 0 && !loading ? (
                   <View style={styles.emptyBox}>
                     <Text style={[styles.empty, { color: colors.mutedForeground }]}>
@@ -172,7 +229,7 @@ export function ModelSheet({
                     <Text style={[styles.groupTitle, { color: colors.mutedForeground }]}>
                       {provider.toUpperCase()}
                     </Text>
-                    {models
+                    {visibleModels
                       .filter((model) => model.provider === provider)
                       .map((model) => {
                         const active = model.value === selectedBase;
@@ -282,6 +339,17 @@ const styles = StyleSheet.create({
   title: { fontSize: 19, fontWeight: '800', letterSpacing: -0.3 },
   subtitle: { fontSize: 12.5 },
   refresh: { padding: 8 },
+  search: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    marginBottom: 8,
+  },
+  searchInput: { flex: 1, fontSize: 13, paddingVertical: 0 },
   list: { flexShrink: 1 },
   content: { gap: 4, paddingBottom: 8 },
   group: { gap: 2, marginTop: 8 },
