@@ -298,7 +298,9 @@ function Reasoning({ text }: { text: string }) {
 
 /** Linha única que diz o que está rodando agora, sem poluir a conversa. */
 function liveSummary(parts: MessagePart[]): string {
-  const running = parts.find((part): part is ToolPart => part.type === 'tool' && part.status !== 'done' && part.status !== 'error');
+  const running = [...parts]
+    .reverse()
+    .find((part): part is ToolPart => part.type === 'tool' && part.status !== 'done' && part.status !== 'error');
   if (running) {
     const detail = toolSummary(safeDetail(running.input), running.title);
     const label = toolLabel(running.name);
