@@ -13,6 +13,7 @@ import {
   TextPart,
   PendingPermission,
 } from '@/types';
+import { connectionKey } from '@/utils/pairing';
 import type { UpdateInfo } from '@/utils/updates';
 
 interface AppState {
@@ -29,6 +30,8 @@ interface AppState {
   pairedSession: PairingData | null;
   setPairedSession: (session: PairingData | null) => void;
   clearPairing: () => void;
+  savedConnections: PairingData[];
+  forgetConnection: (session: PairingData) => void;
 
   // Sessions
   sessions: OpenCodeSession[];
@@ -131,7 +134,35 @@ export const useAppStore = create<AppState>()(
       connectionError: null,
       setConnectionError: (error) => set({ connectionError: error }),
       pairedSession: null,
-      setPairedSession: (session) => set({ pairedSession: session }),
+      savedConnections: [],
+      setPairedSession: (session) =>
+        set((state) => {
+          if (!session) return { pairedSession: null };
+          const key = connectionKey(session);
+          const savedConnections = [
+            ...state.savedConnections.filter((item) => connectionKey(item) !== key),
+            session,
+          ];
+          return { pairedSession: session, savedConnections };
+        }),
+      forgetConnection: (session) =>
+        set((state) => {
+          const key = connectionKey(session);
+          const isActive =
+            state.pairedSession !== null && connectionKey(state.pairedSession) === key;
+          return {
+            savedConnections: state.savedConnections.filter(
+              (item) => connectionKey(item) !== key
+            ),
+            ...(isActive
+              ? {
+                  pairedSession: null,
+                  connectionStatus: 'disconnected' as const,
+                  connectionError: null,
+                }
+              : {}),
+          };
+        }),
       clearPairing: () =>
         set({ pairedSession: null, connectionStatus: 'disconnected', connectionError: null }),
 
@@ -309,10 +340,23 @@ export const useAppStore = create<AppState>()(
       partialize: (state) => ({
         settings: state.settings,
         pairedSession: state.pairedSession,
+        savedConnections: state.savedConnections,
         sessions: state.sessions,
         activeSessionId: state.activeSessionId,
         fileTree: state.fileTree,
       }),
+      merge: (persistedState, currentState) => {
+        const persisted = (persistedState ?? {}) as Partial<AppState>;
+        const savedConnections = [...(persisted.savedConnections ?? [])];
+        const active = persisted.pairedSession;
+        if (active) {
+          const key = connectionKey(active);
+          const index = savedConnections.findIndex((item) => connectionKey(item) === key);
+          if (index === -1) savedConnections.push(active);
+          else savedConnections[index] = active;
+        }
+        return { ...currentState, ...persisted, savedConnections };
+      },
     }
   )
 );

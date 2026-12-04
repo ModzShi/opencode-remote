@@ -18,7 +18,7 @@ import { useTheme } from '@/hooks/useTheme';
 import { useAppStore } from '@/store';
 import { Button, Card, Input } from '@/components/ui';
 import { QRScanner } from '@/components/QRScanner';
-import { normalizeEndpoint, parsePairingPayload } from '@/utils/pairing';
+import { connectionKey, normalizeEndpoint, parsePairingPayload } from '@/utils/pairing';
 import { refreshModels, resetModels } from '@/rafael/models';
 import { websocket } from '@/utils/websocket';
 import { PairingData } from '@/types';
@@ -29,10 +29,23 @@ import {
   Copy,
   QrCode,
   Settings as SettingsIcon,
+  Trash2,
   Wifi,
   WifiOff,
 } from 'lucide-react-native';
 import { fonts, radius } from '@/theme';
+
+function connectionHost(endpoint: string): string {
+  return endpoint
+    .split('?')[0]
+    .split('/api/event')[0]
+    .replace(/^(https?|wss?):\/\//i, '')
+    .replace(/\/+$/, '');
+}
+
+function connectionModeLabel(connection: PairingData): string {
+  return connection.authMode === 'deepai' ? 'Deep IA' : 'OpenCode';
+}
 
 const STATUS_LABEL: Record<string, string> = {
   connected: 'Conectado',
@@ -53,6 +66,9 @@ export default function PairingScreen() {
   const setPairedSession = useAppStore((state) => state.setPairedSession);
   const settings = useAppStore((state) => state.settings);
   const clearPairing = useAppStore((state) => state.clearPairing);
+  const savedConnections = useAppStore((state) => state.savedConnections ?? []);
+  const forgetConnection = useAppStore((state) => state.forgetConnection);
+  const setActiveSession = useAppStore((state) => state.setActiveSession);
 
   const [mode, setMode] = useState<'scan' | 'manual'>('scan');
   const [protocol, setProtocol] = useState<'opencode' | 'deepai'>(
@@ -69,6 +85,10 @@ export default function PairingScreen() {
     try {
       // Catálogo de modelos é por PC: nunca reaproveite o cache de outro pareamento.
       resetModels();
+      const current = useAppStore.getState().pairedSession;
+      if (!current || connectionKey(current) !== connectionKey(data)) {
+        setActiveSession(null);
+      }
       // Guarda o pareamento antes de conectar para o ConnectionManager não derrubar a conexão.
       setPairedSession(data);
       const connected = await websocket.connect(data);
@@ -85,6 +105,56 @@ export default function PairingScreen() {
     } catch (error: any) {
       Alert.alert('Erro ao parear', error?.message ?? 'Erro desconhecido');
     }
+  };
+
+  const switchConnection = async (target: PairingData) => {
+    const current = useAppStore.getState().pairedSession;
+    if (current && connectionKey(current) === connectionKey(target)) return;
+
+    try {
+      resetModels();
+      if (target.authMode) setProtocol(target.authMode);
+      setActiveSession(null);
+      setPairedSession(target);
+      const connected = await websocket.connect(target);
+
+      if (!connected) {
+        const err = useAppStore.getState().connectionError;
+        Alert.alert('Falha ao trocar de servidor', err ?? 'Não foi possível conectar.');
+        return;
+      }
+
+      void refreshModels(true);
+      if (settings.hapticsEnabled) Vibration.vibrate(40);
+      router.replace('/(tabs)/terminal');
+    } catch (error: any) {
+      Alert.alert('Erro ao trocar de servidor', error?.message ?? 'Erro desconhecido');
+    }
+  };
+
+  const confirmForgetConnection = (connection: PairingData) => {
+    const modeLabel = connection.authMode === 'deepai' ? 'Deep IA' : 'OpenCode';
+    const host = connectionHost(connection.endpoint);
+
+    Alert.alert(
+      'Remover conexão?',
+      `O pareamento ${modeLabel} • ${host} será apagado das conexões salvas. O histórico de conversas não é afetado.`,
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Remover',
+          style: 'destructive',
+          onPress: () => {
+            const active = useAppStore.getState().pairedSession;
+            if (active && connectionKey(active) === connectionKey(connection)) {
+              websocket.disconnect();
+            }
+            forgetConnection(connection);
+            if (settings.hapticsEnabled) Vibration.vibrate(20);
+          },
+        },
+      ]
+    );
   };
 
   const handleScan = (raw: string): boolean => {
@@ -535,6 +605,103 @@ export default function PairingScreen() {
           )}
         </View>
 
+        {savedConnections.length > 1 ? (
+          <Card style={styles.savedCard}>
+            <View style={styles.savedHeader}>
+              <Text style={[styles.savedTitle, { color: colors.mutedForeground }]}>
+                CONEXÕES SALVAS
+              </Text>
+              <Text style={[styles.savedHint, { color: colors.mutedForeground }]}>
+                Troque de servidor sem apagar o pareamento do outro.
+              </Text>
+            </View>
+
+            {savedConnections.map((connection) => {
+              const isActive =
+                pairedSession !== null &&
+                connectionKey(pairedSession) === connectionKey(connection);
+
+              return (
+                <View
+                  key={connectionKey(connection)}
+                  style={[
+                    styles.savedRow,
+                    { borderColor: colors.border },
+                    isActive && { backgroundColor: colors.primaryMuted },
+                  ]}
+                >
+                  <Pressable
+                    style={styles.savedMain}
+                    onPress={() => void switchConnection(connection)}
+                    disabled={isActive}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      isActive
+                        ? `${connectionModeLabel(connection)} em uso`
+                        : `Conectar em ${connectionModeLabel(connection)}`
+                    }
+                  >
+                    <View style={styles.savedInfo}>
+                      <View style={styles.savedTop}>
+                        <View
+                          style={[
+                            styles.savedBadge,
+                            {
+                              backgroundColor: isActive ? colors.success + '1A' : colors.card,
+                              borderColor: isActive ? colors.success + '55' : colors.border,
+                            },
+                          ]}
+                        >
+                          {isActive ? (
+                            <Check size={11} color={colors.success} />
+                          ) : (
+                            <Wifi size={11} color={colors.mutedForeground} />
+                          )}
+                          <Text
+                            style={[
+                              styles.savedBadgeText,
+                              { color: isActive ? colors.success : colors.mutedForeground },
+                            ]}
+                          >
+                            {connectionModeLabel(connection)}
+                          </Text>
+                        </View>
+                        {isActive ? (
+                          <Text style={[styles.savedActiveLabel, { color: colors.success }]}>
+                            Em uso
+                          </Text>
+                        ) : (
+                          <Text style={[styles.savedActiveLabel, { color: colors.primary }]}>
+                            Conectar
+                          </Text>
+                        )}
+                      </View>
+                      <Text
+                        style={[styles.savedEndpoint, { color: colors.foreground }]}
+                        numberOfLines={1}
+                      >
+                        {connectionHost(connection.endpoint)}
+                      </Text>
+                    </View>
+                  </Pressable>
+
+                  <Pressable
+                    style={styles.savedRemove}
+                    onPress={() => confirmForgetConnection(connection)}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Remover ${connectionModeLabel(connection)} ${connectionHost(
+                      connection.endpoint
+                    )}`}
+                  >
+                    <Trash2 size={16} color={colors.mutedForeground} />
+                  </Pressable>
+                </View>
+              );
+            })}
+          </Card>
+        ) : null}
+
         {pairedSession ? (
           <Card style={styles.statusCard}>
             <View style={styles.statusRow}>
@@ -779,6 +946,71 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 17,
     flex: 1,
+  },
+  savedCard: {
+    padding: 14,
+    gap: 8,
+  },
+  savedHeader: {
+    gap: 2,
+    paddingHorizontal: 4,
+  },
+  savedTitle: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1.8,
+  },
+  savedHint: {
+    fontSize: 11.5,
+    lineHeight: 16,
+  },
+  savedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingVertical: 9,
+    paddingHorizontal: 6,
+    marginHorizontal: -6,
+    borderRadius: radius.sm,
+  },
+  savedMain: {
+    flex: 1,
+    minWidth: 0,
+  },
+  savedInfo: {
+    gap: 3,
+  },
+  savedTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  savedBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  savedBadgeText: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+  },
+  savedActiveLabel: {
+    fontSize: 10.5,
+    fontWeight: '700',
+  },
+  savedEndpoint: {
+    fontSize: 12.5,
+    fontFamily: fonts.mono,
+  },
+  savedRemove: {
+    padding: 8,
+    borderRadius: radius.sm,
   },
   statusCard: {
     padding: 14,

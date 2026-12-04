@@ -28,6 +28,17 @@ function toHttpOrigin(endpoint: string): string {
     .replace(/\/+$/, '');
 }
 
+/** Chave estável para reconhecer o mesmo servidor em um mesmo modo de conexão. */
+export function connectionKey(data: PairingData): string {
+  const base = data.endpoint
+    .split('/api/event')[0]
+    .split('?')[0]
+    .replace(/^https:\/\//i, 'wss://')
+    .replace(/^http:\/\//i, 'ws://')
+    .replace(/\/+$/, '');
+  return `${data.authMode ?? 'opencode'}::${base}`;
+}
+
 function safeJson(text: string): any {
   try {
     return JSON.parse(text);
