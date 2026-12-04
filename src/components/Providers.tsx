@@ -1,4 +1,5 @@
 import React from 'react';
+import { useKeepAwake } from 'expo-keep-awake';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { ConnectionManager } from '@/hooks/useWebSocket';
@@ -15,6 +16,8 @@ const queryClient = new QueryClient({
 });
 
 export function Providers({ children }: { children: React.ReactNode }) {
+  // Enquanto o app estiver aberto, a tela não apaga sozinha.
+  useKeepAwake('opencode-remote-open');
   useOtaBootstrap();
 
   return (

@@ -98,9 +98,9 @@ function safeDetail(value: string | undefined): string {
   return value;
 }
 
-function ToolRow({ part }: { part: ToolPart }) {
+function ToolRow({ part, compact }: { part: ToolPart; compact?: boolean }) {
   const { colors } = useTheme();
-  const [open, setOpen] = useState(part.status === 'error');
+  const [open, setOpen] = useState(part.status === 'error' && !compact);
   const statusColor =
     part.status === 'error'
       ? colors.destructive
@@ -164,7 +164,7 @@ function ToolRow({ part }: { part: ToolPart }) {
         ) : null}
       </Pressable>
 
-      {!open && detailPreview ? (
+      {!open && detailPreview && !compact ? (
         <Text style={[styles.toolPreview, { color: colors.mutedForeground }]} numberOfLines={1}>
           {truncate(detailPreview.replace(/\s+/g, ' ').trim(), 130)}
         </Text>
@@ -296,6 +296,65 @@ function Reasoning({ text }: { text: string }) {
   );
 }
 
+/** Linha única que diz o que está rodando agora, sem poluir a conversa. */
+function liveSummary(parts: MessagePart[]): string {
+  const running = parts.find((part): part is ToolPart => part.type === 'tool' && part.status !== 'done' && part.status !== 'error');
+  if (running) {
+    const detail = toolSummary(safeDetail(running.input), running.title);
+    const label = toolLabel(running.name);
+    return detail ? `${label} · ${truncate(detail.replace(/\s+/g, ' ').trim(), 90)}` : label;
+  }
+  const skills = parts.filter((part): part is SkillPart => part.type === 'skill');
+  if (skills.length > 0) return `usando skill ${skills[skills.length - 1].name}`;
+  const reasoning = parts.some((part) => part.type === 'reasoning' && part.text.trim().length > 0);
+  return reasoning ? 'analisando o contexto' : 'pensando';
+}
+
+interface ActivityGroupProps {
+  tools: ToolPart[];
+}
+
+/** Durante a execução só aparece o estado atual; o histórico abre no toque. */
+function ActivityGroup({ tools }: ActivityGroupProps) {
+  const { colors } = useTheme();
+  const [open, setOpen] = useState(false);
+  const expanded = open;
+  const errors = tools.filter((tool) => tool.status === 'error').length;
+  const running = tools.filter((tool) => tool.status !== 'done' && tool.status !== 'error').length;
+  const statusLabel = running > 0 ? `${running} em execução` : errors > 0 ? `${errors} com erro` : 'concluído';
+  const statusColor = running > 0 ? colors.warning : errors > 0 ? colors.destructive : colors.success;
+
+  return (
+    <View style={styles.activity}>
+      <Pressable
+        onPress={() => setOpen((value) => !value)}
+        style={[styles.activityHead, { borderColor: colors.border, backgroundColor: colors.surface }]}
+        accessibilityRole="button"
+        accessibilityLabel={`Ferramentas: ${statusLabel}`}
+      >
+        <Wrench size={12} color={colors.mutedForeground} strokeWidth={2.2} />
+        <Text style={[styles.activityTitle, { color: colors.mutedForeground }]}>
+          {tools.length === 1 ? 'ferramenta' : `${tools.length} ferramentas`}
+        </Text>
+        <View style={[styles.toolDot, { backgroundColor: statusColor }]} />
+        <Text style={[styles.toolStatus, { color: statusColor }]}>{statusLabel}</Text>
+        {expanded ? (
+          <ChevronDown size={13} color={colors.mutedForeground} />
+        ) : (
+          <ChevronRight size={13} color={colors.mutedForeground} />
+        )}
+      </Pressable>
+      {expanded ? (
+        <View style={styles.activityBody}>
+          {tools.map((tool, index) => (
+            <ToolRow key={tool.id ?? `tool-${tool.name}-${index}`} part={tool} />
+          ))}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 interface MessageItemProps {
   message: OpenCodeMessage;
   fontSize?: number;
@@ -365,27 +424,55 @@ export const MessageItem = React.memo(function MessageItem({
 
         <View style={styles.assistantBody}>
           <View style={styles.timeline}>
-            {parts.map((part, index) => {
-              if (part.type === 'reasoning' && part.text.trim()) {
-                return <Reasoning key={part.ordinal ?? `reasoning-${index}`} text={part.text} />;
-              }
-              if (part.type === 'text') {
-                const rendered = cleanText(stripPersona(part.text));
-                if (!rendered.trim()) return null;
-                return (
-                  <View key={part.ordinal ?? `text-${index}`}>
-                    <Markdown text={rendered} fontSize={fontSize} />
-                  </View>
-                );
-              }
-              if (part.type === 'tool') {
-                return <ToolRow key={part.id ?? `tool-${part.name}-${index}`} part={part} />;
-              }
-              if (part.type === 'skill') {
-                return <SkillRow key={part.id ?? `skill-${part.name}-${index}`} part={part} />;
-              }
-              return null;
-            })}
+            {message.streaming ? (
+ <View style={styles.liveRow}>
+ <View style={[styles.liveDot, { backgroundColor: colors.primary }]} />
+ <Text numberOfLines={1} style={[styles.liveText, { color: colors.mutedForeground }]}>
+ {liveSummary(parts)}
+ </Text>
+ </View>
+ ) : null}
+ {(() => {
+ const nodes: React.ReactNode[] = [];
+ // Fora do streaming as ferramentas vão para um bloco recolhível no fim:
+ // o texto da resposta fica limpo em vez de intercalado com chamadas.
+ const tools: ToolPart[] = [];
+ if (!message.streaming) {
+ parts.forEach((part) => {
+ if (part.type === 'tool') tools.push(part);
+ });
+ }
+ parts.forEach((part, index) => {
+ if (part.type === 'reasoning' && part.text.trim()) {
+ nodes.push(<Reasoning key={part.ordinal ?? `reasoning-${index}`} text={part.text} />);
+ return;
+ }
+ if (part.type === 'text') {
+ const rendered = cleanText(stripPersona(part.text));
+ if (!rendered.trim()) return;
+ nodes.push(
+ <View key={part.ordinal ?? `text-${index}`}>
+ <Markdown text={rendered} fontSize={fontSize} />
+ </View>
+ );
+ return;
+ }
+ if (part.type === 'tool') {
+ if (!message.streaming) return;
+ // Durante a execução só a ação atual aparece, sem empilhar tudo.
+ nodes.push(<ToolRow key={part.id ?? `tool-${part.name}-${index}`} part={part} compact />);
+ return;
+ }
+ if (part.type === 'skill') {
+ nodes.push(<SkillRow key={part.id ?? `skill-${part.name}-${index}`} part={part} />);
+ }
+ });
+ if (tools.length > 0) {
+ nodes.push(<ActivityGroup key="activity" tools={tools} />);
+ }
+ return nodes;
+ })()}
+
             {message.streaming && !hasTimeline ? <ThinkingIndicator /> : null}
             {message.streaming && hasText ? <Caret /> : null}
           </View>
@@ -464,6 +551,26 @@ const styles = StyleSheet.create({
   toolName: { flex: 1, fontSize: 12.5, fontWeight: '600' },
   toolDot: { width: 6, height: 6, borderRadius: 3 },
   toolPreview: { fontSize: 11.5, marginTop: 4 },
+ liveRow: { flexDirection: 'row', alignItems: 'center', gap: 7, paddingVertical: 1 },
+ liveDot: {
+ width: 7,
+ height: 7,
+ borderRadius: 4,
+ opacity: 0.9,
+ },
+ liveText: { flex: 1, fontSize: 12, fontWeight: '600', letterSpacing: 0.1 },
+ activity: { gap: 6 },
+ activityHead: {
+ flexDirection: 'row',
+ alignItems: 'center',
+ gap: 7,
+ borderWidth: StyleSheet.hairlineWidth,
+ borderRadius: radius.md,
+ paddingHorizontal: 10,
+ paddingVertical: 8,
+ },
+ activityTitle: { flex: 1, fontSize: 12, fontWeight: '600' },
+ activityBody: { gap: 6, paddingLeft: 4 },
   toolDuration: { fontSize: 10.5, fontVariant: ['tabular-nums'] },
   toolStatus: { fontSize: 10.5, fontWeight: '600' },
   toolBody: { marginTop: 9, paddingTop: 9, borderTopWidth: StyleSheet.hairlineWidth, gap: 10 },

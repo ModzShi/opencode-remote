@@ -175,4 +175,44 @@ export const CATALOG: CatalogItem[] = [
       'Reescreva minha solicitação aplicando as técnicas mais adequadas do guia e explique as escolhas em duas linhas.'
     ),
   },
+  {
+    id: 'mattpocock-skills',
+    name: 'Matt Pocock Skills',
+    kind: 'skill',
+    repo: 'https://github.com/mattpocock/skills',
+    description: 'Skills de TypeScript, testes e refatoração com foco em código legível.',
+    why: 'Padrões práticos de quem ensina TypeScript para uma legião de devs.',
+    use: skillPrompt('Matt Pocock Skills', 'https://github.com/mattpocock/skills', 'mattpocock-skills'),
+  },
+  {
+    id: 'vercel-agent-skills',
+    name: 'Vercel Agent Skills',
+    kind: 'skill',
+    repo: 'https://github.com/vercel-labs/agent-skills',
+    description: 'Skills oficiais da Vercel para React, Next.js, design e deploy.',
+    why: 'Referência atualizada para projetos web modernos e edge.',
+    use: skillPrompt('Vercel Agent Skills', 'https://github.com/vercel-labs/agent-skills', 'vercel-agent-skills'),
+  },
+  {
+    id: 'mcp-inspector',
+    name: 'MCP Inspector',
+    kind: 'tool',
+    repo: 'https://github.com/modelcontextprotocol/inspector',
+    description: 'Inspetor oficial para testar servidores MCP, ferramentas e recursos.',
+    why: 'Debug real de MCP antes de plugar o servidor no dia a dia.',
+    use: toolPrompt('MCP Inspector', 'https://github.com/modelcontextprotocol/inspector'),
+  },
+  {
+    id: 'awesome-claude-code',
+    name: 'Awesome Claude Code',
+    kind: 'prompt',
+    repo: 'https://github.com/hesreallyhim/awesome-claude-code',
+    description: 'Coleção curada de comandos, hooks, skills e fluxos para agentes.',
+    why: 'Um dos maiores diretórios de padrões prontos para copiar e adaptar.',
+    use: promptPrompt(
+      'Awesome Claude Code',
+      'https://github.com/hesreallyhim/awesome-claude-code',
+      'Escolha os padrões mais úteis para a tarefa, adapte ao meu projeto e mostre o que mudou antes de aplicar.'
+    ),
+  },
 ];
