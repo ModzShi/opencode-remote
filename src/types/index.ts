@@ -158,6 +158,8 @@ export interface OpenCodeTool {
   parameters: Record<string, unknown>;
 }
 
+export type PairingAuthMode = 'opencode' | 'deepai';
+
 export interface PairingData {
   sessionId: string;
   publicKey: string;
@@ -165,6 +167,12 @@ export interface PairingData {
   expiresAt: number;
   /** Server auth token obtained from /auth/connect/{code} */
   token?: string;
+  /**
+   * Protocolo de autenticação do servidor pareado.
+   * - opencode: Basic auth `opencode:<token>` (padrão histórico).
+   * - deepai: Bearer access token trocado em POST /oauth/token.
+   */
+  authMode?: PairingAuthMode;
 }
 
 export interface AppSettings {

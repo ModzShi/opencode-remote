@@ -55,6 +55,9 @@ export default function PairingScreen() {
   const clearPairing = useAppStore((state) => state.clearPairing);
 
   const [mode, setMode] = useState<'scan' | 'manual'>('scan');
+  const [protocol, setProtocol] = useState<'opencode' | 'deepai'>(
+    pairedSession?.authMode === 'deepai' ? 'deepai' : 'opencode'
+  );
   const [scannerOpen, setScannerOpen] = useState(false);
   const [manualUrl, setManualUrl] = useState('');
   const [manualToken, setManualToken] = useState('');
@@ -89,12 +92,13 @@ export default function PairingScreen() {
     if (!parsed) {
       Alert.alert(
         'QR Code não reconhecido',
-        'Use o QR Code gerado por "opencode pair --remote" no terminal do PC.'
+        'Use o QR Code gerado por "opencode pair --remote" ou o link /pair#token= do DeepAI Code.'
       );
       return false;
     }
 
     setScannerOpen(false);
+    if (parsed.authMode) setProtocol(parsed.authMode);
     applyPairing(parsed);
     return true;
   };
@@ -103,6 +107,7 @@ export default function PairingScreen() {
     const parsed = parsePairingPayload(manualUrl);
 
     if (parsed?.publicKey) {
+      if (parsed.authMode) setProtocol(parsed.authMode);
       await applyPairing(parsed);
       return;
     }
@@ -110,16 +115,28 @@ export default function PairingScreen() {
     if (!manualUrl.trim() || !manualToken.trim()) {
       Alert.alert(
         'Dados incompletos',
-        'Informe o endereço do PC e o token de pareamento.'
+        protocol === 'deepai'
+          ? 'Informe o link do DeepAI Code e o token que aparece depois de #token=.'
+          : 'Informe o endereço do PC e o token de pareamento.'
       );
       return;
     }
 
+    const endpoint = normalizeEndpoint(manualUrl);
+    const token = manualToken.trim();
+
     await applyPairing({
-      endpoint: normalizeEndpoint(manualUrl),
-      publicKey: manualToken.trim(),
+      endpoint,
+      publicKey: token,
       sessionId: `manual-${Date.now()}`,
       expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+      ...(protocol === 'deepai'
+        ? {
+            authMode: 'deepai' as const,
+            // websocket.connect() troca o token de uso único por um Bearer.
+            token: `${endpoint}|${token}`,
+          }
+        : {}),
     });
   };
 
@@ -142,6 +159,7 @@ export default function PairingScreen() {
         const parsed = parsePairingPayload(text);
         if (parsed) {
           setManualUrl(parsed.endpoint);
+          if (parsed.authMode) setProtocol(parsed.authMode);
           if (parsed.publicKey) setManualToken(parsed.publicKey);
           if (settings.hapticsEnabled) Vibration.vibrate(20);
           return;
@@ -164,6 +182,7 @@ export default function PairingScreen() {
       if (text) {
         const parsed = parsePairingPayload(text);
         if (parsed?.publicKey) {
+          if (parsed.authMode) setProtocol(parsed.authMode);
           setManualToken(parsed.publicKey);
           if (settings.hapticsEnabled) Vibration.vibrate(20);
         } else if (text.length >= 20) {
@@ -184,6 +203,7 @@ export default function PairingScreen() {
 
       const parsed = parsePairingPayload(text);
       if (parsed) {
+        if (parsed.authMode) setProtocol(parsed.authMode);
         await applyPairing(parsed);
         return;
       }
@@ -240,8 +260,67 @@ export default function PairingScreen() {
           <Text style={[styles.eyebrow, { color: colors.primary }]}>PAREAMENTO SEGURO</Text>
           <Text style={[styles.title, { color: colors.foreground }]}>OpenCode Remote</Text>
           <Text style={[styles.subtitle, { color: colors.mutedForeground }]}>
-            Seu PC no bolso. Sem nuvem, sem intermediários.
+            {protocol === 'deepai'
+              ? 'Conecte-se ao DeepAI Code pelo link de pareamento.'
+              : 'Seu PC no bolso. Sem nuvem, sem intermediários.'}
           </Text>
+        </View>
+
+        <View style={styles.protocolBlock}>
+          <Text style={[styles.protocolLabel, { color: colors.mutedForeground }]}>
+            MODO DE CONEXÃO
+          </Text>
+          <View
+            style={[
+              styles.protocolRow,
+              { backgroundColor: colors.card, borderColor: colors.border },
+            ]}
+          >
+            <Pressable
+              onPress={() => setProtocol('opencode')}
+              style={[
+                styles.protocolOption,
+                protocol === 'opencode' && {
+                  backgroundColor: colors.primaryMuted,
+                  borderColor: colors.primary + '55',
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.protocolTitle,
+                  { color: protocol === 'opencode' ? colors.primary : colors.foreground },
+                ]}
+              >
+                OpenCode
+              </Text>
+              <Text style={[styles.protocolHint, { color: colors.mutedForeground }]}>
+                Basic • opencode pair
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => setProtocol('deepai')}
+              style={[
+                styles.protocolOption,
+                protocol === 'deepai' && {
+                  backgroundColor: colors.primaryMuted,
+                  borderColor: colors.primary + '55',
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.protocolTitle,
+                  { color: protocol === 'deepai' ? colors.primary : colors.foreground },
+                ]}
+              >
+                Deep IA
+              </Text>
+              <Text style={[styles.protocolHint, { color: colors.mutedForeground }]}>
+                Bearer • link /pair
+              </Text>
+            </Pressable>
+          </View>
         </View>
 
         <View
@@ -308,30 +387,50 @@ export default function PairingScreen() {
             >
               <QrCode size={28} color={colors.primary} strokeWidth={2} />
             </View>
-            <Text style={[styles.cardTitle, { color: colors.foreground }]}>Parear com o PC</Text>
+            <Text style={[styles.cardTitle, { color: colors.foreground }]}>
+              {protocol === 'deepai' ? 'Parear com o DeepAI Code' : 'Parear com o PC'}
+            </Text>
             <Text style={[styles.cardText, { color: colors.mutedForeground }]}>
-              No terminal do computador, rode o comando abaixo e escaneie o QR Code que aparecer.
+              {protocol === 'deepai'
+                ? 'No DeepAI Code, abra o painel de acesso remoto, gere o link de pareamento e escaneie o QR Code.'
+                : 'No terminal do computador, rode o comando abaixo e escaneie o QR Code que aparecer.'}
             </Text>
 
-            <Pressable
-              onPress={copyCommand}
-              style={[
-                styles.command,
-                { backgroundColor: colors.muted, borderColor: colors.border },
-              ]}
-            >
-              <Text
-                style={[styles.commandText, { color: colors.foreground }]}
-                numberOfLines={1}
+            {protocol === 'deepai' ? (
+              <View
+                style={[
+                  styles.command,
+                  { backgroundColor: colors.muted, borderColor: colors.border },
+                ]}
               >
-                opencode pair --remote
-              </Text>
-              {copied ? (
-                <Check size={15} color={colors.success} />
-              ) : (
-                <Copy size={15} color={colors.mutedForeground} />
-              )}
-            </Pressable>
+                <Text
+                  style={[styles.commandText, { color: colors.foreground }]}
+                  numberOfLines={1}
+                >
+                  http://SEU-PC:3773/pair#token=…
+                </Text>
+              </View>
+            ) : (
+              <Pressable
+                onPress={copyCommand}
+                style={[
+                  styles.command,
+                  { backgroundColor: colors.muted, borderColor: colors.border },
+                ]}
+              >
+                <Text
+                  style={[styles.commandText, { color: colors.foreground }]}
+                  numberOfLines={1}
+                >
+                  opencode pair --remote
+                </Text>
+                {copied ? (
+                  <Check size={15} color={colors.success} />
+                ) : (
+                  <Copy size={15} color={colors.mutedForeground} />
+                )}
+              </Pressable>
+            )}
 
             <Button
               size="lg"
@@ -345,16 +444,24 @@ export default function PairingScreen() {
         ) : (
           <Card style={styles.card}>
             <Text style={[styles.cardTitle, { color: colors.foreground }]}>
-              Conexão manual
+              {protocol === 'deepai' ? 'Conexão manual (Deep IA)' : 'Conexão manual'}
             </Text>
             <Text style={[styles.cardText, { color: colors.mutedForeground }]}>
-              Use o link de <Text style={styles.inlineMono}>opencode pair --remote</Text> ou dados de pareamento.
+              {protocol === 'deepai' ? (
+                <>Cole o link <Text style={styles.inlineMono}>/pair#token=…</Text> do DeepAI Code. O token do link é de uso único.</>
+              ) : (
+                <>Use o link de <Text style={styles.inlineMono}>opencode pair --remote</Text> ou dados de pareamento.</>
+              )}
             </Text>
 
             <View style={styles.fieldRow}>
               <Input
-                label="Endereço do PC"
-                placeholder="ws://192.168.0.10:4096"
+                label={protocol === 'deepai' ? 'Servidor DeepAI' : 'Endereço do PC'}
+                placeholder={
+                  protocol === 'deepai'
+                    ? 'http://192.168.0.10:3773'
+                    : 'ws://192.168.0.10:4096'
+                }
                 value={manualUrl}
                 onChangeText={setManualUrl}
                 autoCapitalize="none"
@@ -374,7 +481,11 @@ export default function PairingScreen() {
             <View style={styles.fieldRow}>
               <Input
                 label="Token de pareamento"
-                placeholder="Cole a chave gerada pelo OpenCode"
+                placeholder={
+                  protocol === 'deepai'
+                    ? 'Cole o token depois de #token='
+                    : 'Cole a chave gerada pelo OpenCode'
+                }
                 value={manualToken}
                 onChangeText={setManualToken}
                 autoCapitalize="none"
@@ -410,8 +521,18 @@ export default function PairingScreen() {
         )}
 
         <View style={styles.tips}>
-          <Tip text="O celular e o PC precisam estar na mesma rede Wi-Fi." />
-          <Tip text="O QR Code expira rápido. Gere um novo se necessário." />
+          {protocol === 'deepai' ? (
+            <>
+              <Tip text="Na mesma rede Wi-Fi, use o endereço local do DeepAI (ex.: 192.168.x.x:3773)." />
+              <Tip text="Fora do Wi-Fi, use o endereço do Tailscale/túnel do seu PC — 192.168.x.x não funciona em outra rede." />
+              <Tip text="O link /pair#token=… expira rápido e só pode ser usado uma vez." />
+            </>
+          ) : (
+            <>
+              <Tip text="O celular e o PC precisam estar na mesma rede Wi-Fi." />
+              <Tip text="O QR Code expira rápido. Gere um novo se necessário." />
+            </>
+          )}
         </View>
 
         {pairedSession ? (
@@ -526,6 +647,41 @@ const styles = StyleSheet.create({
     marginTop: 2,
     textAlign: 'center',
     maxWidth: 290,
+  },
+  protocolBlock: {
+    gap: 8,
+  },
+  protocolLabel: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1.8,
+    paddingHorizontal: 4,
+  },
+  protocolRow: {
+    flexDirection: 'row',
+    borderRadius: radius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 4,
+    gap: 4,
+  },
+  protocolOption: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+    paddingVertical: 9,
+    paddingHorizontal: 8,
+    borderRadius: radius.sm + 1,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'transparent',
+  },
+  protocolTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  protocolHint: {
+    fontSize: 10.5,
+    fontWeight: '500',
   },
   segment: {
     flexDirection: 'row',

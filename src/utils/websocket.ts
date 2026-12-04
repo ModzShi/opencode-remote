@@ -28,7 +28,7 @@ import {
   normalizeSkills,
 } from '@/utils/library';
 import { basicAuthHeader } from './base64';
-import { buildSseEndpoint, exchangePairingCode } from './pairing';
+import { buildSseEndpoint, exchangeDeepIaPairingToken, exchangePairingCode } from './pairing';
 import { stripPersona } from '@/rafael/persona';
 import { prettyValue, toolContentText, truncate } from '@/utils/format';
 
@@ -136,7 +136,7 @@ function parseSSEStream(buffer: string): { events: any[]; remaining: string } {
  * Extract base URL and auth token from paired session.
  * Returns { baseUrl, authToken } or null if not available.
  */
-function getAuthInfo(pairingData: PairingData): { baseUrl: string; authToken: string } | null {
+function getAuthInfo(pairingData: PairingData): { baseUrl: string; authorization: string } | null {
   const token = pairingData.publicKey; // token is stored in publicKey after exchange
   if (!token) return null;
 
@@ -151,7 +151,12 @@ function getAuthInfo(pairingData: PairingData): { baseUrl: string; authToken: st
   baseUrl = baseUrl.split('/api/event')[0];
   baseUrl = baseUrl.replace(/\/+$/, '');
 
-  return { baseUrl, authToken: basicAuthHeader(token) };
+  const authorization =
+    pairingData.authMode === 'deepai'
+      ? `Bearer ${token}`
+      : `Basic ${basicAuthHeader(token)}`;
+
+  return { baseUrl, authorization };
 }
 
 function toolErrorText(value: unknown): string {
@@ -288,15 +293,22 @@ class OpenCodeSSE {
     let effective = pairingData;
 
     if (pairingData.token && pairingData.token.includes('|')) {
-      const [baseUrl, code] = pairingData.token.split('|');
-      const token = await exchangePairingCode(baseUrl, code);
+      const separator = pairingData.token.indexOf('|');
+      const baseUrl = pairingData.token.slice(0, separator);
+      const code = pairingData.token.slice(separator + 1);
+      const deepIa = pairingData.authMode === 'deepai';
+      const token = deepIa
+        ? await exchangeDeepIaPairingToken(baseUrl, code)
+        : await exchangePairingCode(baseUrl, code);
 
       // Outra conexão começou enquanto o token era trocado.
       if (generation !== this.generation) return false;
 
       if (!token) {
         store.setConnectionError(
-          'Não foi possível obter o token. O link do QR expira em 5 min e só funciona uma vez — rode "opencode pair --remote" de novo.'
+          deepIa
+            ? 'Não foi possível trocar o token do DeepAI Code. O link /pair#token= expira rápido e só funciona uma vez — gere um novo link de pareamento no DeepAI.'
+            : 'Não foi possível obter o token. O link do QR expira em 5 min e só funciona uma vez — rode "opencode pair --remote" de novo.'
         );
         store.setConnectionStatus('error');
         return false;
@@ -304,7 +316,8 @@ class OpenCodeSSE {
 
       effective = {
         ...pairingData,
-        endpoint: buildSseEndpoint(baseUrl, token),
+        authMode: deepIa ? 'deepai' : pairingData.authMode,
+        endpoint: buildSseEndpoint(baseUrl, token, deepIa ? 'deepai' : 'opencode'),
         publicKey: token,
         token: undefined,
       };
@@ -435,9 +448,11 @@ class OpenCodeSSE {
       };
 
       try {
+        const auth = this.pairedSession ? getAuthInfo(this.pairedSession) : null;
         xhr.open('GET', url);
         xhr.setRequestHeader('Accept', 'text/event-stream');
         xhr.setRequestHeader('Cache-Control', 'no-cache');
+        if (auth) xhr.setRequestHeader('Authorization', auth.authorization);
         xhr.send();
       } catch (error: any) {
         clearTimeout(timer);
@@ -860,7 +875,7 @@ class OpenCodeSSE {
         signal: controller.signal,
         headers: {
           ...(init?.headers as Record<string, string> | undefined),
-          Authorization: `Basic ${auth.authToken}`,
+          Authorization: auth.authorization,
         },
       });
 
@@ -1230,7 +1245,7 @@ class OpenCodeSSE {
               uploadType: UploadType.BINARY_CONTENT,
               sessionType: 'foreground',
               headers: {
-                Authorization: `Basic ${auth.authToken}`,
+                Authorization: auth.authorization,
                 'Content-Type': mime,
               },
               mimeType: mime,
@@ -1275,7 +1290,7 @@ class OpenCodeSSE {
       const response = await fetch(`${auth.baseUrl}/api/experimental/blob?${query.toString()}`, {
         method: 'POST',
         headers: {
-          Authorization: `Basic ${auth.authToken}`,
+          Authorization: auth.authorization,
           'Content-Type': mime,
         },
         // O fetch do React Native envia Uint8Array como corpo binário; a
